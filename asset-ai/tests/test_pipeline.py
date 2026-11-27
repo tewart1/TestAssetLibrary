@@ -1,0 +1,134 @@
+"""管道单测：mock LLM，验证三道闸门与重试 / 整体失败路径。"""
+
+import json
+
+import pytest
+
+from app.chunker import Block
+from app.pipeline import ExtractionError, run_pipeline, validate_block_output
+
+BLOCK = Block(block_id="B1", line_start=1, line_end=3,
+              text="## 登录\n\n用户名或密码错误时提示「账号或密码错误」。",
+              heading_path=["登录"])
+
+
+def _ok_json(quote="用户名或密码错误时提示「账号或密码错误」。"):
+    return json.dumps({
+        "disposition": "requirement",
+        "requirements": [{
+            "title": "登录失败提示",
+            "quote": quote,
+            "business_rules": ["用户名或密码错误时提示「账号或密码错误」"],
+            "acceptance_criteria": [],
+            "uncertainties": [{"type": "MISSING", "description": "未写验收条件",
+                               "quote": "用户名或密码错误时提示「账号或密码错误」。"}],
+        }],
+    }, ensure_ascii=False)
+
+
+class FakeLlm:
+    """按脚本逐次返回；记录调用次数与是否携带错误反馈。"""
+
+    model = "fake-model"
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = 0
+        self.feedbacks = []
+
+    def extract_block(self, block, error_feedback=None):
+        self.feedbacks.append(error_feedback)
+        resp = self.responses[min(self.calls, len(self.responses) - 1)]
+        self.calls += 1
+        if isinstance(resp, Exception):
+            raise resp
+        return resp
+
+
+# ---- 闸门 1：schema ----
+
+def test_invalid_json_rejected():
+    with pytest.raises(ValueError, match="合法 JSON"):
+        validate_block_output("不是JSON", BLOCK)
+
+
+def test_schema_violation_rejected():
+    with pytest.raises(ValueError, match="约定结构"):
+        validate_block_output('{"disposition": "unknown"}', BLOCK)
+
+
+def test_disposition_consistency():
+    with pytest.raises(ValueError, match="requirements 为空"):
+        validate_block_output('{"disposition":"requirement","requirements":[]}', BLOCK)
+    with pytest.raises(ValueError, match="requirements 非空"):
+        raw = json.loads(_ok_json())
+        raw["disposition"] = "non_requirement"
+        validate_block_output(json.dumps(raw, ensure_ascii=False), BLOCK)
+
+
+# ---- 闸门 2：引文子串 ----
+
+def test_fabricated_quote_rejected():
+    with pytest.raises(ValueError, match="逐字子串"):
+        validate_block_output(_ok_json(quote="模型编造的引文"), BLOCK)
+
+
+def test_fabricated_uncertainty_quote_rejected():
+    raw = json.loads(_ok_json())
+    raw["requirements"][0]["uncertainties"][0]["quote"] = "编造的依据"
+    with pytest.raises(ValueError, match="逐字子串"):
+        validate_block_output(json.dumps(raw, ensure_ascii=False), BLOCK)
+
+
+# ---- 重试与整体失败 ----
+
+def test_retry_with_feedback_then_success():
+    llm = FakeLlm(["坏输出", _ok_json()])
+    resp = run_pipeline(1, BLOCK.text, "md", llm)
+    assert llm.calls == 2
+    assert llm.feedbacks[0] is None
+    assert llm.feedbacks[1]  # 第二次携带校验错误反馈
+    assert len(resp.requirements) == 1
+    r = resp.requirements[0]
+    assert (r.block_id, r.line_start, r.line_end, r.seq) == ("B1", 1, 3, 1)
+    assert r.heading_path == ["登录"]
+
+
+def test_retry_exhausted_whole_failed():
+    llm = FakeLlm([_ok_json(quote="编造引文")])
+    with pytest.raises(ExtractionError, match="重试耗尽"):
+        run_pipeline(1, BLOCK.text, "md", llm)
+    assert llm.calls == 3  # 1 次 + 2 次重试
+
+
+def test_network_error_counts_as_retry():
+    llm = FakeLlm([RuntimeError("connection reset"), _ok_json()])
+    resp = run_pipeline(1, BLOCK.text, "md", llm)
+    assert llm.calls == 2
+    assert len(resp.requirements) == 1
+
+
+def test_multi_block_seq_and_non_requirement():
+    text = "这是一段背景说明。\n\n## 规则\n\n上传文件不得超过 20MB。"
+    responses = [
+        '{"disposition":"non_requirement","requirements":[]}',
+        json.dumps({"disposition": "requirement", "requirements": [{
+            "title": "大小上限", "quote": "上传文件不得超过 20MB。",
+            "business_rules": ["上传文件不得超过 20MB"],
+            "acceptance_criteria": ["上传文件不得超过 20MB"], "uncertainties": [],
+        }]}, ensure_ascii=False),
+    ]
+    llm = FakeLlm(responses)
+    resp = run_pipeline(7, text, "md", llm)
+    assert resp.version_id == 7
+    assert len(resp.blocks) == 2
+    assert len(resp.requirements) == 1
+    assert resp.requirements[0].block_id == "B2"
+    assert resp.requirements[0].seq == 1
+
+
+def test_empty_document_no_llm_calls():
+    llm = FakeLlm(["不应被调用"])
+    resp = run_pipeline(1, "  \n", "md", llm)
+    assert llm.calls == 0
+    assert resp.requirements == []
