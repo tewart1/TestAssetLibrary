@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.asset.dao.mapper.ProjectMapper">
+
+    <sql id="allColumns">
+        id, name, description, owner_id, create_by, create_time, update_by, update_time, deleted
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id"
+            parameterType="com.asset.dao.entity.ProjectEntity">
+        INSERT INTO project (name, description, owner_id, create_by)
+        VALUES (#{name}, #{description}, #{ownerId}, #{createBy})
+    </insert>
+
+    <select id="selectActiveById" resultType="com.asset.dao.entity.ProjectEntity">
+        SELECT <include refid="allColumns"/>
+        FROM project
+        WHERE id = #{id}
+          AND deleted = 0
+    </select>
+
+    <select id="selectActiveByOwnerIdAndName" resultType="com.asset.dao.entity.ProjectEntity">
+        SELECT <include refid="allColumns"/>
+        FROM project
+        WHERE owner_id = #{ownerId}
+          AND deleted = 0
+          AND name = #{name}
+    </select>
+
+    <select id="selectActiveByOwnerId" resultType="com.asset.dao.entity.ProjectEntity">
+        SELECT <include refid="allColumns"/>
+        FROM project
+        WHERE owner_id = #{ownerId}
+          AND deleted = 0
+        ORDER BY id DESC
+    </select>
+
+    <!-- 软删除；update_time 由库的 ON UPDATE 自动维护 -->
+    <update id="softDeleteById">
+        UPDATE project
+        SET deleted = 1,
+            update_by = #{updateBy}
+        WHERE id = #{id}
+          AND deleted = 0
+    </update>
+</mapper>

@@ -1,0 +1,57 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: test-asset-library
+
+  # 数据库连接信息同样走环境变量，本文件不含任何真实凭证
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_DATABASE:test_asset_library}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD}
+    type: com.alibaba.druid.pool.DruidDataSource
+    druid:
+      initial-size: 2
+      min-idle: 2
+      max-active: 10
+      max-wait: 5000
+      validation-query: SELECT 1
+      test-while-idle: true
+      test-on-borrow: false
+
+  servlet:
+    multipart:
+      # 入口硬上限，业务层再按格式细分（PRD 1.1.6：md/txt 20MB，docx 10MB）
+      max-file-size: 20MB
+      max-request-size: 25MB
+
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+# 火山 TOS。凭证仅从环境变量注入，禁止写入本文件
+tos:
+  endpoint: ${TOS_ENDPOINT}
+  region: ${TOS_REGION}
+  access-key: ${TOS_ACCESS_KEY}
+  secret-key: ${TOS_SECRET_KEY}
+  bucket: ${TOS_BUCKET}
+
+app:
+  # 单用户阶段：无鉴权，所有操作归属该固定用户（见架构文档「当前用户身份」）
+  current-user:
+    id: 1
+    name: jason
+
+  upload:
+    # PRD 1.1.6 阈值
+    max-size-md-txt: 20971520   # 20MB
+    max-size-docx: 10485760     # 10MB
+    parse-timeout-ms: 10000     # 待实测调整，须小于网关超时
+
+logging:
+  level:
+    com.asset: debug

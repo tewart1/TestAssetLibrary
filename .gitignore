@@ -1,0 +1,38 @@
+# ===== 凭证与本地配置：绝不提交 =====
+.env
+*.local.yml
+*.local.yaml
+*.local.properties
+application-local.yml
+application-local.yaml
+application-secret.yml
+**/secrets/
+*.pem
+*.key
+
+# ===== 构建产物 =====
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.jar
+*.war
+*.class
+
+# ===== IDE =====
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.project
+.classpath
+
+# ===== 系统 =====
+.DS_Store
+Thumbs.db
+
+# ===== 日志与临时文件 =====
+*.log
+logs/
+tmp/
+uploads/

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.asset.dao.mapper.DocumentVersionMapper">
+
+    <sql id="allColumns">
+        id, document_id, version_no, raw_sha256, normalized_text_sha256,
+        normalizer_version, tos_key, original_filename, file_type, file_size,
+        source, create_by, create_time
+    </sql>
+
+    <!-- 第 9 步落库。回填自增 id，即接口返回的 version_id。create_time 走库默认值 -->
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id"
+            parameterType="com.asset.dao.entity.DocumentVersionEntity">
+        INSERT INTO document_version (document_id, version_no, raw_sha256,
+                                      normalized_text_sha256, normalizer_version,
+                                      tos_key, original_filename, file_type,
+                                      file_size, source, create_by)
+        VALUES (#{documentId}, #{versionNo}, #{rawSha256},
+                #{normalizedTextSha256}, #{normalizerVersion},
+                #{tosKey}, #{originalFilename}, #{fileType},
+                #{fileSize}, #{source}, #{createBy})
+    </insert>
+
+    <!-- 第 5 步：等值条件顺序与 uk_doc_raw (document_id, raw_sha256) 一致 -->
+    <select id="selectByRawSha256" resultType="com.asset.dao.entity.DocumentVersionEntity">
+        SELECT <include refid="allColumns"/>
+        FROM document_version
+        WHERE document_id = #{documentId}
+          AND raw_sha256 = #{rawSha256}
+    </select>
+
+    <!-- 第 7 步：等值条件顺序与 uk_doc_norm (document_id, normalized_text_sha256) 一致 -->
+    <select id="selectByNormalizedSha256" resultType="com.asset.dao.entity.DocumentVersionEntity">
+        SELECT <include refid="allColumns"/>
+        FROM document_version
+        WHERE document_id = #{documentId}
+          AND normalized_text_sha256 = #{normalizedTextSha256}
+    </select>
+
+    <!-- 第 8 步：空文档 MAX 返回 NULL，由应用层 +1 -->
+    <select id="selectMaxVersionNo" resultType="java.lang.Integer">
+        SELECT MAX(version_no)
+        FROM document_version
+        WHERE document_id = #{documentId}
+    </select>
+
+    <select id="selectByDocumentId" resultType="com.asset.dao.entity.DocumentVersionEntity">
+        SELECT <include refid="allColumns"/>
+        FROM document_version
+        WHERE document_id = #{documentId}
+        ORDER BY version_no DESC
+    </select>
+
+    <!-- 跨文档提示探测：限定项目内活文档，命中任一条即可（仅提示，不阻断） -->
+    <select id="selectByProjectIdAndNormalizedSha256" resultType="com.asset.dao.entity.DocumentVersionEntity">
+        SELECT v.id, v.document_id, v.version_no, v.raw_sha256, v.normalized_text_sha256,
+               v.normalizer_version, v.tos_key, v.original_filename, v.file_type, v.file_size,
+               v.source, v.create_by, v.create_time
+        FROM document_version v
+        JOIN document d ON v.document_id = d.id
+        WHERE d.project_id = #{projectId}
+          AND d.deleted = 0
+          AND v.normalized_text_sha256 = #{normalizedTextSha256}
+        LIMIT 1
+    </select>
+</mapper>

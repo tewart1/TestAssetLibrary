@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.jason</groupId>
+        <artifactId>test-asset-library</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>asset-biz</artifactId>
+    <name>asset-biz</name>
+    <description>业务层：Service、BO/Param、解析器、规范化、对象存储</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.jason</groupId>
+            <artifactId>asset-dao</artifactId>
+        </dependency>
+
+        <!-- 只引基础 starter，不引 web：业务层不应感知 HTTP -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+
+        <!-- DOCX 解析；Markdown / TXT 为纯字符串处理 -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.volcengine</groupId>
+            <artifactId>ve-tos-java-sdk</artifactId>
+        </dependency>
+    </dependencies>
+</project>
