@@ -26,6 +26,13 @@ public final class ErrorCodes {
     public static final String VERSION_CONFLICT = "VERSION_CONFLICT";
     public static final String SYSTEM_ERROR = "SYSTEM_ERROR";
 
+    // 1.2 结构化需求
+    public static final String VERSION_NOT_FOUND = "VERSION_NOT_FOUND";
+    public static final String EXTRACTION_VERSION_UNSUPPORTED = "EXTRACTION_VERSION_UNSUPPORTED";
+    public static final String AI_SERVICE_UNAVAILABLE = "AI_SERVICE_UNAVAILABLE";
+    public static final String EXTRACTION_FAILED = "EXTRACTION_FAILED";
+    public static final String EXTRACTION_RESULT_INVALID = "EXTRACTION_RESULT_INVALID";
+
     /** 常量类，禁实例化 */
     private ErrorCodes() {
     }

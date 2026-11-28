@@ -52,6 +52,11 @@ app:
     max-size-docx: 10485760     # 10MB
     parse-timeout-ms: 10000     # 待实测调整，须小于网关超时
 
+  extraction:
+    # asset-ai 提取服务（独立 Python 进程，uvicorn 127.0.0.1:8000）
+    base-url: ${AI_SERVICE_URL:http://127.0.0.1:8000}
+    timeout-ms: 300000          # 同步长超时：逐块 LLM 调用总耗时可达分钟级
+
 logging:
   level:
     com.asset: debug
