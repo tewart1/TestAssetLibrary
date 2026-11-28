@@ -126,7 +126,7 @@ asset-dao
 
 **端到端已验证（2026-11-27，真实 MySQL + TOS，经前端代理 5173）**：新建项目 → 新建文档 v1 → 同文件重传命中 `IDENTICAL_FILE` → 全角逗号噪声命中 `CONTENT_UNCHANGED` → 真实变更生成 v2 → 版本/文档列表 → 非法后缀与伪造 docx 拒绝 → 项目删除守卫 → 文档软删 → 项目软删，13 步全部符合预期；库内确认软删标记与版本不可变。
 
-待实现：1.2 结构化需求与第二章变更维护（第 10 步分流当前只返回 `versionNo`，下游钩子未接）；前端浏览器手工验收。
+待实现：第二章变更维护（第 10 步分流当前只返回 `versionNo`，v≥2 提取被明确拒绝）；前端浏览器手工验收。1.2 已实现，见下节。
 
 ### 本轮实现决策（保守默认，待审查确认）
 
@@ -135,6 +135,57 @@ asset-dao
 3. **空文件（0 字节）拒绝**：`FILE_EMPTY`（PRD 未规定，取保守默认）。
 4. **编码白名单**：UTF-8（含 BOM）/ GB18030，严格解码，两者皆非法即拒绝；UTF-16 等暂不支持。
 5. **解析超时**：`parse-timeout-ms` 配置位保留，未启用强制超时（文件可信、毫秒级解析，练手阶段不引入执行器复杂度）。
+
+<br />
+
+## 1.2 结构化需求（2026-11-28 已实现）
+
+**形态：LLM 增强型 Workflow，不是 Agent。** 管道固定：切块 → 逐块提取 → 三道校验闸门 → 重试 → 落库。分工原则：原文定位由代码确定性生成，语义提取交给 LLM，输出由程序校验。
+
+### 组件划分
+
+```
+asset-ai/（独立 Python 服务，Maven 不管理，自带 .venv）
+  app/chunker.py     确定性切块：标题路径 + 1-based 行号 + 逐字原文，块 ID B1..Bn
+  app/extractor.py   OpenAI 兼容端点封装，PROMPT_VERSION=1 冻结
+  app/pipeline.py    三道闸门（schema / 引文子串 / 覆盖率）+ 每块重试 2 次 + 整体失败
+  app/main.py        FastAPI，POST /extract、GET /health
+
+asset-biz
+  ai/AiExtractionClient          JDK HttpClient 同步调用，异常转译三类错误码
+  service/RequirementExtractionService  编排：版本校验 → TOS 取原件解析 → 调 AI → 复核 → 事务替换
+
+asset-web
+  RequirementController          POST /api/documents/versions/{id}/extract（同步长超时 300s）
+                                 GET  /api/documents/versions/{id}/requirements
+
+asset-dao
+  requirement_item               需求条目（uk_version_seq），重跑整版本替换
+  requirement_extraction         执行记录只增不改，失败也落 FAILED
+```
+
+### 关键约定
+
+- **定位契约**：`lines = text.split("\n")`，块文本 = 行区间逐字回放；LLM 只引用块 ID，禁止产出行号。Java 落库前按同一契约复核（防跨进程漂移与幻觉）
+- **仅 v1 开放**：v≥2 抛 `EXTRACTION_VERSION_UNSUPPORTED`，跨版本需求对应留给第二章
+- **重跑语义**：事务内先删后插 + 追加执行记录；失败不写半份需求数据，版本本体零影响
+- **不确定性一等公民**：MISSING / AMBIGUOUS / CONFLICT，宁可标注缺失，禁止模型补写
+- **触发分离**：上传保持毫秒级；前端上传成功后自动调提取接口，版本行点击可手动重跑
+
+### 启动与配置
+
+```bash
+cd asset-ai && uv venv .venv && uv pip install -r requirements.txt --python .venv/bin/python
+LLM_BASE_URL=... LLM_API_KEY=... LLM_MODEL=... .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+三个 LLM 环境变量缺任一即 503，Java 转译为 `EXTRACTION_FAILED` 并落 FAILED 记录。后端连接配置在 `app.extraction`（base-url / timeout-ms）。
+
+### 验证状态
+
+- Python 23 测全绿（切块契约 / 三道闸门 / 重试 / 整体失败，mock LLM）；Java 59 测全绿（含复核拒绝、事务替换顺序、FAILED 记录）
+- 真实链路已验证：上传 v1 → 提取 → TOS 读取 / 解析 / 跨进程调用 / 失败记录落库与查询均符合预期
+- **未验证**：真实 LLM 提取（待配置 API key）；黄金样例端到端与浏览器手工验收待 key 就绪后执行
 
 <br />
 
