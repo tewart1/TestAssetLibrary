@@ -42,12 +42,16 @@ class LlmConfigError(Exception):
 
 
 class LlmClient:
+    """OpenAI 兼容端点的薄封装：只发请求拿原始输出，校验归 pipeline。"""
+
     def __init__(self, base_url: str, api_key: str, model: str):
+        """构造客户端。超时 120s、关闭 SDK 内置重试——重试语义由管道统一控制。"""
         self.model = model
         self._client = OpenAI(base_url=base_url, api_key=api_key, timeout=120.0, max_retries=0)
 
     @classmethod
     def from_env(cls) -> "LlmClient":
+        """从环境变量装配；缺任一项抛 LlmConfigError（接口层转 503）。"""
         base_url = os.environ.get("LLM_BASE_URL")
         api_key = os.environ.get("LLM_API_KEY")
         model = os.environ.get("LLM_MODEL")

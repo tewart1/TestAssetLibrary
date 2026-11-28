@@ -8,6 +8,8 @@ UncertaintyType = Literal["MISSING", "AMBIGUOUS", "CONFLICT"]
 
 
 class Uncertainty(BaseModel):
+    """不确定性条目：缺失 / 模糊 / 冲突，必须附原文依据。"""
+
     type: UncertaintyType
     description: str
     quote: str  # 原文依据，必须是块内容子串
@@ -31,6 +33,8 @@ class BlockExtraction(BaseModel):
 
 
 class ExtractRequest(BaseModel):
+    """POST /extract 入参：纯文本由 Java 解析后传入，Python 不接触 TOS。"""
+
     version_id: int
     file_type: str
     text: str
@@ -52,6 +56,8 @@ class RequirementOut(BaseModel):
 
 
 class BlockOut(BaseModel):
+    """返回给 Java 的切块形态，供其按行号逐字回放复核。"""
+
     block_id: str
     heading_path: list[str]
     line_start: int
@@ -60,6 +66,8 @@ class BlockOut(BaseModel):
 
 
 class ExtractResponse(BaseModel):
+    """POST /extract 成功返回体：块清单 + 需求条目 + 模型 / 提示词版本观测值。"""
+
     version_id: int
     model: str
     prompt_version: int

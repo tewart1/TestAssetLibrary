@@ -17,6 +17,8 @@ MAX_BLOCK_CHARS = 4000
 
 @dataclass
 class Block:
+    """一个切块：定位（行号区间 + 标题路径）与逐字原文的绑定体。"""
+
     block_id: str
     line_start: int  # 1-based，含
     line_end: int    # 1-based，含

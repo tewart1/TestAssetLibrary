@@ -48,6 +48,10 @@ def validate_block_output(raw: str, block: Block) -> BlockExtraction:
 
 
 def run_pipeline(version_id: int, text: str, file_type: str, llm: LlmClient) -> ExtractResponse:
+    """完整管道：切块 → 逐块提取（含重试）→ 覆盖率检查 → 组装返回。
+
+    需求的 seq 按块顺序统一编号；任何一块失败即抛 ExtractionError，不产出半份结果。
+    """
     blocks = chunk(text, file_type)
     requirements: list[RequirementOut] = []
     accounted: set[str] = set()
@@ -84,6 +88,10 @@ def run_pipeline(version_id: int, text: str, file_type: str, llm: LlmClient) -> 
 
 
 def _extract_with_retry(block: Block, llm: LlmClient) -> BlockExtraction:
+    """单块提取 + 校验，失败带错误反馈重试（上限 MAX_RETRIES）。
+
+    校验失败把错误文本回传模型促其修正；网络错误不计反馈只计次数。耗尽抛 ExtractionError。
+    """
     feedback: str | None = None
     last_error = ""
     for attempt in range(MAX_RETRIES + 1):

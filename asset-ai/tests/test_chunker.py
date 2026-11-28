@@ -16,6 +16,7 @@ def _assert_verbatim(text: str, blocks: list[Block]):
 
 
 def test_md_sections_and_heading_path():
+    """Markdown 按标题切小节：导语独立成块，标题路径与 1-based 行号正确。"""
     text = "导语一行\n\n# 登录模块\n\n## 密码登录\n\n规则A\n\n## 验证码登录\n\n规则B\n"
     blocks = chunk(text, "md")
     _assert_verbatim(text, blocks)
@@ -29,6 +30,7 @@ def test_md_sections_and_heading_path():
 
 
 def test_heading_level_pop():
+    """标题层级栈：同级弹出、下级继承，路径不串层。"""
     text = "# A\n\n## A1\n\n### A1a\n\n## A2\n\n# B\n"
     blocks = chunk(text, "md")
     paths = [b.heading_path for b in blocks]
@@ -36,6 +38,7 @@ def test_heading_level_pop():
 
 
 def test_list_group_stays_in_one_block():
+    """未超限的列表组保持整块，不逐条拆散（顺序是语义）。"""
     text = "## 规则\n\n- 规则1\n- 规则2\n- 规则3\n"
     blocks = chunk(text, "md")
     assert len(blocks) == 1
@@ -43,6 +46,7 @@ def test_list_group_stays_in_one_block():
 
 
 def test_code_fence_hash_is_not_heading():
+    """代码围栏内的 # 是注释不是标题，用 token 识别而非正则的原因。"""
     text = "# 真标题\n\n```bash\n# 这只是注释\n```\n"
     blocks = chunk(text, "md")
     assert len(blocks) == 1
@@ -50,6 +54,7 @@ def test_code_fence_hash_is_not_heading():
 
 
 def test_long_section_subsplit(monkeypatch):
+    """超长小节二次切分：共享标题路径，行区间连续覆盖整个小节。"""
     monkeypatch.setattr(chunker, "MAX_BLOCK_CHARS", 60)
     para = "这是一段足够长的需求描述文字。" * 3
     text = f"## 长小节\n\n{para}\n\n{para}\n\n{para}\n"
@@ -63,6 +68,7 @@ def test_long_section_subsplit(monkeypatch):
 
 
 def test_single_paragraph_hard_split(monkeypatch):
+    """无空行的超长单段按行硬切，每块至少一行且逐字可回放。"""
     monkeypatch.setattr(chunker, "MAX_BLOCK_CHARS", 20)
     text = "无空行的超长段落\n" + "字" * 100
     blocks = chunk(text, "txt")
@@ -71,6 +77,7 @@ def test_single_paragraph_hard_split(monkeypatch):
 
 
 def test_txt_blank_line_paragraphs():
+    """TXT 退化为空行分段：不识别标题，一段一块。"""
     text = "# 不是标题\n\n第二段\n\n\n第三段"
     blocks = chunk(text, "txt")
     _assert_verbatim(text, blocks)
@@ -79,11 +86,13 @@ def test_txt_blank_line_paragraphs():
 
 
 def test_empty_and_whitespace():
+    """空文档与纯空白文档返回空列表，不产生块。"""
     assert chunk("", "md") == []
     assert chunk("  \n\n\t\n", "txt") == []
 
 
 def test_crlf_verbatim():
+    """CRLF 不做规范化：\\r 原样保留在块文本中，逐字契约不变。"""
     text = "# 标题\r\n\r\n规则\r\n"
     blocks = chunk(text, "md")
     _assert_verbatim(text, blocks)
