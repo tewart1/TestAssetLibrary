@@ -88,6 +88,37 @@ def test_fabricated_uncertainty_quote_rejected():
         validate_block_output(json.dumps(raw, ensure_ascii=False), BLOCK)
 
 
+ESCAPED_BLOCK = Block(block_id="B2", line_start=1, line_end=3,
+                      text="## 码段规则\n\n各段位数：标识(4)\\|批次(7)\\|序列(10)。",
+                      heading_path=["码段规则"])
+
+
+def _escaped_ok_json(quote="标识(4)|批次(7)|序列(10)"):
+    """块内含 Markdown 转义 \\|，模型输出的引文不带反斜杠的合法样本。"""
+    return json.dumps({
+        "disposition": "requirement",
+        "requirements": [{
+            "title": "码段结构",
+            "quote": quote,
+            "business_rules": [],
+            "acceptance_criteria": [],
+            "uncertainties": [],
+        }],
+    }, ensure_ascii=False)
+
+
+def test_escaped_pipe_quote_accepted_as_equivalent():
+    """闸门 2：Markdown 转义等价宽限——块内 \\|、引文 |，仍判为忠实引用。"""
+    result = validate_block_output(_escaped_ok_json(), ESCAPED_BLOCK)
+    assert len(result.requirements) == 1
+
+
+def test_fabricated_quote_still_rejected_after_unescape():
+    """闸门 2：等价宽限不放过编造——解包转义后仍非子串则拒绝。"""
+    with pytest.raises(ValueError, match="逐字子串"):
+        validate_block_output(_escaped_ok_json(quote="标识(4)|批次(99)"), ESCAPED_BLOCK)
+
+
 # ---- 重试与整体失败 ----
 
 def test_retry_with_feedback_then_success():

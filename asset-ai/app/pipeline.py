@@ -12,6 +12,7 @@
 
 import json
 import logging
+import re
 
 from pydantic import ValidationError
 
@@ -22,6 +23,17 @@ from .schema import BlockExtraction, BlockOut, ExtractResponse, RequirementOut
 log = logging.getLogger(__name__)
 
 MAX_RETRIES = 2  # 每块重试上限（共 3 次尝试）
+
+# Markdown 转义解包规则（与 Java 复核侧 RequirementExtractionServiceImpl 共享同一契约）：
+# \| → |、\\ → \ 等。背景：模型把 \\| 读作转义后的 |，输出的引文里没有反斜杠，
+# 严格逐字校验会误杀忠实引用（实测 14 条引文 13 条逐字通过、唯一失败项即 \| 转义差）。
+# 闸门语义从“逐字节子串”宽化为“转义等价子串”；先严格后等价，防编造能力不变。
+_MD_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|~<>])")
+
+
+def _unescape_markdown(s: str) -> str:
+    """解包 Markdown 转义序列：\后跟可转义标点 → 去掉反斜杠。"""
+    return _MD_ESCAPE.sub(r"\1", s)
 
 
 class ExtractionError(Exception):
@@ -44,15 +56,22 @@ def validate_block_output(raw: str, block: Block) -> BlockExtraction:
         raise ValueError("disposition=requirement 但 requirements 为空")
     if result.disposition == "non_requirement" and result.requirements:
         raise ValueError("disposition=non_requirement 但 requirements 非空")
-    #模型生成的原文子串校验闸门
+    #模型生成的原文子串校验闸门：先严格逐字，失败再按 Markdown 转义等价宽限
     for i, req in enumerate(result.requirements):
-        if not req.quote or req.quote not in block.text:
+        if not req.quote or not _quote_supported(req.quote, block.text):
             raise ValueError(f"requirements[{i}].quote 不是块内容的逐字子串（禁止改写或编造引文）")
         for j, unc in enumerate(req.uncertainties):
-            if not unc.quote or unc.quote not in block.text:
+            if not unc.quote or not _quote_supported(unc.quote, block.text):
                 raise ValueError(
                     f"requirements[{i}].uncertainties[{j}].quote 不是块内容的逐字子串")
     return result
+
+
+def _quote_supported(quote: str, block_text: str) -> bool:
+    """引文闸门：严格子串命中直接通过；否则解包两侧转义后等价比较。"""
+    if quote in block_text:
+        return True
+    return _unescape_markdown(quote) in _unescape_markdown(block_text)
 
 
 def run_pipeline(version_id: int, text: str, file_type: str, llm: LlmClient) -> ExtractResponse:

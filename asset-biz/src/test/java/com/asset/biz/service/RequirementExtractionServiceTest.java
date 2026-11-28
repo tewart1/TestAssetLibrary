@@ -199,6 +199,67 @@ class RequirementExtractionServiceTest {
     }
 
     @Test
+    @DisplayName("复核：Markdown 转义等价——块内 \\|、引文 | → 通过（先严格后等价）")
+    void escapedPipeQuoteAccepted() {
+        String text = "## 码段规则\n\n各段位数：标识(4)\\|批次(7)\\|序列(10)。";
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        when(tosUtil.getBytes("100/10/1")).thenReturn(text.getBytes(StandardCharsets.UTF_8));
+        // 模型输出的引文不带转义反斜杠：严格 contains 不过，转义等价复核应通过
+        when(aiClient.extract(VERSION_ID, "md", text))
+                .thenReturn(resultWith(text, "标识(4)|批次(7)|序列(10)"));
+
+        ExtractionResultBO bo = service.extract(VERSION_ID);
+
+        assertEquals("SUCCESS", bo.getStatus());
+        assertEquals(1, bo.getRequirements().size());
+    }
+
+    @Test
+    @DisplayName("复核：转义等价不放过编造——解包后仍非子串则拒绝")
+    void fabricatedQuoteStillRejectedAfterUnescape() {
+        String text = "## 码段规则\n\n各段位数：标识(4)\\|批次(7)\\|序列(10)。";
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        when(tosUtil.getBytes("100/10/1")).thenReturn(text.getBytes(StandardCharsets.UTF_8));
+        // 引文改了数字：解包转义后依然不是块内容子串
+        when(aiClient.extract(VERSION_ID, "md", text))
+                .thenReturn(resultWith(text, "标识(4)|批次(99)"));
+
+        BizException e = assertThrows(BizException.class, () -> service.extract(VERSION_ID));
+        assertEquals(ErrorCodes.EXTRACTION_RESULT_INVALID, e.getCode());
+        verify(itemMapper, never()).insertBatch(anyList());
+    }
+
+    /** 块覆盖 1..3 行且文本逐字回放；quote 为模型实际输出（允许与块文本存在转义形态差） */
+    private AiExtractionResult resultWith(String text, String quote) {
+        AiBlock block = new AiBlock();
+        block.setBlockId("B1");
+        block.setHeadingPath(List.of("码段规则"));
+        block.setLineStart(1);
+        block.setLineEnd(3);
+        block.setText(text);
+
+        AiRequirement req = new AiRequirement();
+        req.setSeq(1);
+        req.setTitle("码段结构");
+        req.setBlockId("B1");
+        req.setHeadingPath(List.of("码段规则"));
+        req.setLineStart(1);
+        req.setLineEnd(3);
+        req.setSourceQuote(quote);
+        req.setBusinessRules(List.of(quote));
+        req.setAcceptanceCriteria(List.of());
+        req.setUncertainties(List.of());
+
+        AiExtractionResult result = new AiExtractionResult();
+        result.setVersionId(VERSION_ID);
+        result.setModel("test-model");
+        result.setPromptVersion(1);
+        result.setBlocks(List.of(block));
+        result.setRequirements(List.of(req));
+        return result;
+    }
+
+    @Test
     @DisplayName("复核：编造引文 → EXTRACTION_RESULT_INVALID + FAILED 记录")
     void fabricatedQuoteRejected() {
         stubVersionAndContent(1);

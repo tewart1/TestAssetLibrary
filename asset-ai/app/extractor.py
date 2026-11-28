@@ -45,9 +45,10 @@ class LlmClient:
     """OpenAI 兼容端点的薄封装：只发请求拿原始输出，校验归 pipeline。"""
 
     def __init__(self, base_url: str, api_key: str, model: str):
-        """构造客户端。超时 120s、关闭 SDK 内置重试——重试语义由管道统一控制。"""
+        """构造客户端。超时 180s（实测 3745 字块流式生成约 53s，留足余量）、
+        关闭 SDK 内置重试——重试语义由管道统一控制。"""
         self.model = model
-        self._client = OpenAI(base_url=base_url, api_key=api_key, timeout=120.0, max_retries=0)
+        self._client = OpenAI(base_url=base_url, api_key=api_key, timeout=180.0, max_retries=0)
 
     @classmethod
     def from_env(cls) -> "LlmClient":
@@ -60,11 +61,16 @@ class LlmClient:
         return cls(base_url, api_key, model)
 
     def extract_block(self, block: Block, error_feedback: str | None = None) -> str:
-        """单块提取，返回原始 JSON 字符串。校验由 pipeline 负责。"""
+        """单块提取，返回原始 JSON 字符串。校验由 pipeline 负责。
+
+        必须流式（stream=True）聚合输出：中转端点非流式路径在生成内容较长
+        （实测 completion > 约 1500 tokens）时稳定返回 500 Internal Server Error
+        （疑似网关整包缓冲超时）；流式下同样的请求正常返回。
+        """
         user = f"文本块（block_id={block.block_id}）：\n<<<\n{block.text}\n>>>"
         if error_feedback:
             user += f"\n\n上次输出未通过程序校验，错误如下，请修正后重新输出完整 JSON：\n{error_feedback}"
-        resp = self._client.chat.completions.create(
+        stream = self._client.chat.completions.create(
             model=self.model,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
@@ -72,5 +78,11 @@ class LlmClient:
             ],
             response_format={"type": "json_object"},
             temperature=0,
+            stream=True,
         )
-        return resp.choices[0].message.content or ""
+        parts: list[str] = []
+        for event in stream:
+            # 末尾事件（携带 usage）choices 为空，需判空
+            if event.choices and event.choices[0].delta and event.choices[0].delta.content:
+                parts.append(event.choices[0].delta.content)
+        return "".join(parts)

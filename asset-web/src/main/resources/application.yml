@@ -55,7 +55,9 @@ app:
   extraction:
     # asset-ai 提取服务（独立 Python 进程，uvicorn 127.0.0.1:8000）
     base-url: ${AI_SERVICE_URL:http://127.0.0.1:8000}
-    timeout-ms: 300000          # 同步长超时：逐块 LLM 调用总耗时可达分钟级
+    # 同步长超时：逐块串行 LLM 调用。实测单块（≤4000 字）流式生成约 53s，
+    # 大文档（如 61 块 PRD）总耗时可达 30-60 分钟，5 分钟超时会在中途被掐断
+    timeout-ms: 3600000         # 1 小时；后续引入并行提取后可下调
 
 logging:
   level:

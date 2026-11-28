@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -24,6 +25,7 @@ import java.util.Map;
  * 只负责传输与异常转译；结果的业务复核在 RequirementExtractionService。
  */
 @Component
+
 public class AiExtractionClient {
 
     private static final ObjectMapper MAPPER = new ObjectMapper()

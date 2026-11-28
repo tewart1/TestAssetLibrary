@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -51,6 +52,13 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
     private static final Logger log = LoggerFactory.getLogger(RequirementExtractionServiceImpl.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> UNCERTAINTY_TYPES = Set.of("MISSING", "AMBIGUOUS", "CONFLICT");
+
+    /**
+     * Markdown 转义解包（与 Python 闸门侧 app.pipeline._unescape_markdown 共享同一契约，改动须两侧同步）：
+     * \| → |、\\ → \ 等。背景：模型把 \| 读作转义后的 |，引文里没有反斜杠，
+     * 严格逐字校验会误杀忠实引用。复核语义从“逐字节子串”宽化为“转义等价子串”，先严格后等价。
+     */
+    private static final Pattern MD_ESCAPE = Pattern.compile("\\\\([\\\\`*_{}\\[\\]()#+\\-.!|~<>])");
 
     private final DocumentVersionMapper versionMapper;
     private final DocumentService documentService;
@@ -94,9 +102,15 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
                 throw new BizException(ErrorCodes.SYSTEM_ERROR, "缺少解析器：" + version.getFileType());
             }
             String text = parser.parse(content);
+            // NBSP（U+00A0）对模型不可见：tokenizer 将其当普通空白，模型输出的引文里必然是
+            // 普通空格，逐字引文校验（Python 闸门 2 + Java 复核）必然失败。钉钉文档导出的
+            // Markdown 尤其多发（实测某 PRD 单块含 220 个）。送提取前统一替换为普通空格；
+            // 切块 / 引文校验两侧均基于替换后的同一文本，行号回放契约不受影响。
+            // 注意：这里不是 TextNormalizer——那个只用于哈希，且会 NFKC 改变可见字符。
+            text = text.replace('\u00A0', ' ');
 
             // ---- 第 2 步：调 asset-ai 提取管道 ----
-            // 同步 HTTP（超时默认 300s）。Python 内部完成切块 / 逐块 LLM / 三道闸门 / 重试；
+            // 同步 HTTP（超时默认 1h，大文档逐块串行可达分钟级）。Python 内部完成切块 / 逐块 LLM / 三道闸门 / 重试；
             // 连接失败、管道整体失败、返回体不可解析分别转译为三类 BizException（见 AiExtractionClient）
             AiExtractionResult result = aiClient.extract(versionId, version.getFileType(), text);
 
@@ -197,7 +211,7 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
                 throw invalid("需求 seq 缺失或重复：" + req.getSeq());
             }
             if (req.getSourceQuote() == null || req.getSourceQuote().isEmpty()
-                    || !block.getText().contains(req.getSourceQuote())) {
+                    || !quoteSupported(req.getSourceQuote(), block.getText())) {
                 throw invalid("需求 R" + req.getSeq() + " 引文不是来源块的逐字子串");
             }
             if (!block.getLineStart().equals(req.getLineStart())
@@ -209,7 +223,7 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
                     if (!UNCERTAINTY_TYPES.contains(unc.getType())) {
                         throw invalid("不确定性类型非法：" + unc.getType());
                     }
-                    if (unc.getQuote() == null || !block.getText().contains(unc.getQuote())) {
+                    if (unc.getQuote() == null || !quoteSupported(unc.getQuote(), block.getText())) {
                         throw invalid("需求 R" + req.getSeq() + " 不确定性引文不是来源块子串");
                     }
                 }
@@ -219,6 +233,15 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
 
     private BizException invalid(String reason) {
         return new BizException(ErrorCodes.EXTRACTION_RESULT_INVALID, "提取结果复核失败：" + reason);
+    }
+
+    /** 引文复核：严格子串命中直接通过；否则解包两侧 Markdown 转义后等价比较 */
+    private static boolean quoteSupported(String quote, String blockText) {
+        if (blockText.contains(quote)) {
+            return true;
+        }
+        String unescapedQuote = MD_ESCAPE.matcher(quote).replaceAll("$1");
+        return MD_ESCAPE.matcher(blockText).replaceAll("$1").contains(unescapedQuote);
     }
 
     private List<RequirementItemEntity> toEntities(AiExtractionResult result, Long versionId) {
