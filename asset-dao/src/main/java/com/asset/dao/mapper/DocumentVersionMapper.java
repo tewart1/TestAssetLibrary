@@ -32,6 +32,9 @@ public interface DocumentVersionMapper {
     /** 第 8 步：MAX(version_no)，空文档返回 null，应用层 COALESCE 后 +1。不做并发控制（已知接受） */
     Integer selectMaxVersionNo(@Param("documentId") Long documentId);
 
+    /** 按主键查询，1.2 提取编排入口使用；不存在返回 null */
+    DocumentVersionEntity selectById(@Param("id") Long id);
+
     /** 版本列表，按 version_no 倒序（最新版本在前） */
     List<DocumentVersionEntity> selectByDocumentId(@Param("documentId") Long documentId);
 

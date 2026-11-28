@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.asset.dao.mapper.RequirementExtractionMapper">
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id"
+            parameterType="com.asset.dao.entity.RequirementExtractionEntity">
+        INSERT INTO requirement_extraction (document_version_id, status, model,
+                                            prompt_version, block_count, requirement_count,
+                                            error_message, duration_ms, create_by)
+        VALUES (#{documentVersionId}, #{status}, #{model},
+                #{promptVersion}, #{blockCount}, #{requirementCount},
+                #{errorMessage}, #{durationMs}, #{createBy})
+    </insert>
+
+    <select id="selectLatestByVersionId" resultType="com.asset.dao.entity.RequirementExtractionEntity">
+        SELECT id, document_version_id, status, model, prompt_version,
+               block_count, requirement_count, error_message, duration_ms,
+               create_by, create_time
+        FROM requirement_extraction
+        WHERE document_version_id = #{documentVersionId}
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+</mapper>

@@ -45,6 +45,13 @@
         WHERE document_id = #{documentId}
     </select>
 
+    <!-- 1.2 提取编排入口：按主键取版本（含 tos_key / file_type / version_no） -->
+    <select id="selectById" resultType="com.asset.dao.entity.DocumentVersionEntity">
+        SELECT <include refid="allColumns"/>
+        FROM document_version
+        WHERE id = #{id}
+    </select>
+
     <select id="selectByDocumentId" resultType="com.asset.dao.entity.DocumentVersionEntity">
         SELECT <include refid="allColumns"/>
         FROM document_version

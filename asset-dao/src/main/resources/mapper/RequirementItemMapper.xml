@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.asset.dao.mapper.RequirementItemMapper">
+
+    <sql id="allColumns">
+        id, document_version_id, seq, title, block_id, heading_path,
+        line_start, line_end, source_quote, business_rules,
+        acceptance_criteria, uncertainties, create_by, create_time
+    </sql>
+
+    <insert id="insertBatch">
+        INSERT INTO requirement_item (document_version_id, seq, title, block_id,
+                                      heading_path, line_start, line_end, source_quote,
+                                      business_rules, acceptance_criteria, uncertainties, create_by)
+        VALUES
+        <foreach collection="items" item="it" separator=",">
+            (#{it.documentVersionId}, #{it.seq}, #{it.title}, #{it.blockId},
+             #{it.headingPath}, #{it.lineStart}, #{it.lineEnd}, #{it.sourceQuote},
+             #{it.businessRules}, #{it.acceptanceCriteria}, #{it.uncertainties}, #{it.createBy})
+        </foreach>
+    </insert>
+
+    <delete id="deleteByVersionId">
+        DELETE FROM requirement_item
+        WHERE document_version_id = #{documentVersionId}
+    </delete>
+
+    <select id="selectByVersionId" resultType="com.asset.dao.entity.RequirementItemEntity">
+        SELECT <include refid="allColumns"/>
+        FROM requirement_item
+        WHERE document_version_id = #{documentVersionId}
+        ORDER BY seq
+    </select>
+</mapper>

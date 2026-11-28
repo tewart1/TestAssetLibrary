@@ -75,3 +75,51 @@ CREATE TABLE IF NOT EXISTS `document_version`
     UNIQUE KEY `uk_doc_version` (`document_id`, `version_no`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='文档版本';
+
+-- ---------------------------------------------------------------------
+-- requirement_item：1.2 结构化需求条目
+-- 定位字段（block_id / heading_path / line_start / line_end / source_quote）由代码生成，
+-- 行号在不可变版本内永久有效。重跑提取 = 事务内整版本替换，故无 update_time / deleted
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `requirement_item`
+(
+    `id`                  BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `document_version_id` BIGINT       NOT NULL COMMENT '所属文档版本 id',
+    `seq`                 INT          NOT NULL COMMENT '版本内序号，从 1 起，展示为 R{seq}',
+    `title`               VARCHAR(512) NOT NULL COMMENT '需求短标题',
+    `block_id`            VARCHAR(16)  NOT NULL COMMENT '来源块 id，如 B1',
+    `heading_path`        JSON         NOT NULL COMMENT '标题路径，JSON 数组',
+    `line_start`          INT          NOT NULL COMMENT '来源块起始行，1-based 含',
+    `line_end`            INT          NOT NULL COMMENT '来源块结束行，1-based 含',
+    `source_quote`        TEXT         NOT NULL COMMENT '支撑需求的原文逐字引文',
+    `business_rules`      JSON         NOT NULL COMMENT '业务规则，JSON 字符串数组',
+    `acceptance_criteria` JSON         NOT NULL COMMENT '验收条件，JSON 字符串数组',
+    `uncertainties`       JSON         NOT NULL COMMENT '不确定性 [{type,description,quote}]',
+    `create_by`           BIGINT       NOT NULL COMMENT '提取发起人 id',
+    `create_time`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_version_seq` (`document_version_id`, `seq`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='结构化需求条目';
+
+-- ---------------------------------------------------------------------
+-- requirement_extraction：提取执行记录，只增不改
+-- 每次执行（含失败）追加一条；失败记录用于诊断，成功记录用于模型评估观测
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `requirement_extraction`
+(
+    `id`                  BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `document_version_id` BIGINT        NOT NULL COMMENT '所属文档版本 id',
+    `status`              VARCHAR(16)   NOT NULL COMMENT 'SUCCESS / FAILED',
+    `model`               VARCHAR(128)           DEFAULT NULL COMMENT '模型名，失败时可能为空',
+    `prompt_version`      INT                    DEFAULT NULL COMMENT '提示词版本',
+    `block_count`         INT                    DEFAULT NULL COMMENT '切块数',
+    `requirement_count`   INT                    DEFAULT NULL COMMENT '提取需求数',
+    `error_message`       VARCHAR(1024)          DEFAULT NULL COMMENT '失败原因',
+    `duration_ms`         BIGINT        NOT NULL COMMENT '执行耗时毫秒',
+    `create_by`           BIGINT        NOT NULL COMMENT '提取发起人 id',
+    `create_time`         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '执行时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_version_id` (`document_version_id`, `id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='需求提取执行记录';
