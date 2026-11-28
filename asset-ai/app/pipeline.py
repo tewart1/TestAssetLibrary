@@ -1,6 +1,13 @@
 """提取管道：切块 → 逐块提取 → 三道闸门 → 重试 → 整体成败。
 
 失败语义：任何一块重试耗尽即整体 FAILED，不返回半份结果。
+
+| 闸门        | 防什么                             | 实现位置 |
+|-----------|------------------------------------|---------------------------------|
+| 1 Schema | 输出形状不合法（非 JSON、缺字段、枚举错） | validate_block_output 前半段 |
+| 2 引文子串 | 模型编造原文依据（幻觉）               | validate_block_output 后半段 |
+| 3 覆盖率 | 静默漏掉整块需求                       | run_pipeline 末尾 |
+
 """
 
 import json
@@ -23,6 +30,7 @@ class ExtractionError(Exception):
 
 def validate_block_output(raw: str, block: Block) -> BlockExtraction:
     """闸门 1（schema）+ 闸门 2（引文子串 + disposition 一致性）。失败抛 ValueError。"""
+    # 输出格式校验闸门
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as e:
@@ -36,7 +44,7 @@ def validate_block_output(raw: str, block: Block) -> BlockExtraction:
         raise ValueError("disposition=requirement 但 requirements 为空")
     if result.disposition == "non_requirement" and result.requirements:
         raise ValueError("disposition=non_requirement 但 requirements 非空")
-
+    #模型生成的原文子串校验闸门
     for i, req in enumerate(result.requirements):
         if not req.quote or req.quote not in block.text:
             raise ValueError(f"requirements[{i}].quote 不是块内容的逐字子串（禁止改写或编造引文）")
@@ -73,7 +81,7 @@ def run_pipeline(version_id: int, text: str, file_type: str, llm: LlmClient) -> 
                 uncertainties=draft.uncertainties,
             ))
 
-    # 闸门 3：覆盖率。逐块调用下按构造应恒成立，此检查防未来改批量调用时静默漏块
+    # 闸门 3：覆盖率。每个有内容的块必须有归宿——要么关联了需求，要么被显式标记为 non_requirement。防的是最隐蔽的故障：漏提
     missing = {b.block_id for b in blocks} - accounted
     if missing:
         raise ExtractionError(f"覆盖率检查失败，未处理的块：{sorted(missing)}")

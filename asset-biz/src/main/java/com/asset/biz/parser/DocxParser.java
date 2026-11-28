@@ -12,7 +12,8 @@ import java.io.ByteArrayInputStream;
  * DOCX 用 POI 提取正文文本。zip 签名已在 FileValidator 校验，
  * 此处失败即"是 zip 但不是合法 DOCX"或文件损坏。
  */
-@Component
+// Bean 名即策略键，同 MdParser
+@Component("docx")
 public class DocxParser implements DocumentParser {
 
     /** 策略注册键：docx */

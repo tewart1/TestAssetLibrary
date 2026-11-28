@@ -24,6 +24,7 @@ import com.asset.dao.mapper.RequirementItemMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -44,6 +45,7 @@ import java.util.stream.Collectors;
  * 注解式事务在自调用下不生效，程序式边界更诚实。
  */
 @Service
+@RequiredArgsConstructor
 public class RequirementExtractionServiceImpl implements RequirementExtractionService {
 
     private static final Logger log = LoggerFactory.getLogger(RequirementExtractionServiceImpl.class);
@@ -60,52 +62,54 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
     private final CurrentUserProvider currentUser;
     private final TransactionTemplate transactionTemplate;
 
-    public RequirementExtractionServiceImpl(DocumentVersionMapper versionMapper,
-                                            DocumentService documentService,
-                                            TosUtil tosUtil,
-                                            List<DocumentParser> parserList,
-                                            AiExtractionClient aiClient,
-                                            RequirementItemMapper itemMapper,
-                                            RequirementExtractionMapper extractionMapper,
-                                            CurrentUserProvider currentUser,
-                                            TransactionTemplate transactionTemplate) {
-        this.versionMapper = versionMapper;
-        this.documentService = documentService;
-        this.tosUtil = tosUtil;
-        this.parsers = parserList.stream()
-                .collect(Collectors.toMap(DocumentParser::fileType, Function.identity()));
-        this.aiClient = aiClient;
-        this.itemMapper = itemMapper;
-        this.extractionMapper = extractionMapper;
-        this.currentUser = currentUser;
-        this.transactionTemplate = transactionTemplate;
-    }
-
     @Override
     public ExtractionResultBO extract(Long versionId) {
+        // 计时起点：durationMs 覆盖整个编排（含 TOS 下载与 LLM 调用），落入执行记录供观测
         long start = System.currentTimeMillis();
+
+        // ---- 前置校验（try 之外）----
+        // 这三类失败不落 FAILED 执行记录：请求本身不合法，提取从未开始，不算一次"执行"。
+        // 版本不存在
         DocumentVersionEntity version = versionMapper.selectById(versionId);
         if (version == null) {
             throw new BizException(ErrorCodes.VERSION_NOT_FOUND, "文档版本不存在：" + versionId);
         }
+        // 仅 v1 开放：v≥2 属第二章变更维护流程，明确拒绝而非静默跳过（PRD 1.2.1）
         if (version.getVersionNo() != 1) {
             throw new BizException(ErrorCodes.EXTRACTION_VERSION_UNSUPPORTED,
                     "v" + version.getVersionNo() + " 属需求变更维护流程，尚未实现；当前仅支持 v1 提取");
         }
+        // 所属文档已软删则拒绝：删除的文档不应再产生新资产
         documentService.getActiveOrThrow(version.getDocumentId());
 
         try {
+            // ---- 第 1 步：取原文 ----
+            // 从 TOS 下载原件字节，复用 1.1 的解析策略得纯文本。
+            // 注意用的是"保留结构的原始解析产物"，不是规范化文本（那只用于哈希，PRD 1.1.2）。
+            // Python 侧不接触 TOS / DB，纯文本由这里传过去，保持其无状态。
             byte[] content = tosUtil.getBytes(version.getTosKey());
             DocumentParser parser = parsers.get(version.getFileType());
             if (parser == null) {
+                // 文件类型在 1.1 已过白名单，取不到解析器属装配错误而非用户错误
                 throw new BizException(ErrorCodes.SYSTEM_ERROR, "缺少解析器：" + version.getFileType());
             }
             String text = parser.parse(content);
 
+            // ---- 第 2 步：调 asset-ai 提取管道 ----
+            // 同步 HTTP（超时默认 300s）。Python 内部完成切块 / 逐块 LLM / 三道闸门 / 重试；
+            // 连接失败、管道整体失败、返回体不可解析分别转译为三类 BizException（见 AiExtractionClient）
             AiExtractionResult result = aiClient.extract(versionId, version.getFileType(), text);
+
+            // ---- 第 3 步：落库前复核 ----
+            // 不信任跨进程返回：块文本按行号逐字回放、引文必须是块内容子串、定位一致、seq 唯一。
+            // Python 已查过一遍，这里重查防的是两侧契约漂移（Java 是系统记录方，守最后一道门）
             verify(result, text);
 
+            // ---- 第 4 步：组装落库对象（尚未写库）----
+            // 需求条目：JSON 列（标题路径 / 规则 / 验收 / 不确定性）在此序列化为字符串
             List<RequirementItemEntity> items = toEntities(result, versionId);
+            // 执行记录：每次执行追加一条、只增不改。成功记录带模型名 / 提示词版本 / 块数 / 需求数，
+            // 供后续评估"哪个模型哪个提示词提得好"；失败记录在 catch 里落
             RequirementExtractionEntity record = new RequirementExtractionEntity();
             record.setDocumentVersionId(versionId);
             record.setStatus(RequirementExtractionEntity.STATUS_SUCCESS);
@@ -116,8 +120,14 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
             record.setDurationMs(System.currentTimeMillis() - start);
             record.setCreateBy(currentUser.getUserId());
 
+            // ---- 第 5 步：事务内整版本替换 ----
+            // 三个写操作必须同生共死：删旧条目 → 插新条目 → 落执行记录。
+            // 任一失败整体回滚，旧结果原样保留——不会出现"旧的删了新的没插"的半份状态。
+            // 用 TransactionTemplate 而非 @Transactional：本方法是类内自调用场景，注解式事务不生效
             transactionTemplate.executeWithoutResult(tx -> {
                 itemMapper.deleteByVersionId(versionId);
+                // 空列表跳过插入：MyBatis 批量 insert 的 VALUES 为空会拼出非法 SQL；
+                // 全文档都是背景说明时合法地得到 0 条需求，仍要落 SUCCESS 记录
                 if (!items.isEmpty()) {
                     itemMapper.insertBatch(items);
                 }
@@ -125,8 +135,15 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
             });
             log.info("提取成功 versionId={} blocks={} requirements={} durationMs={}",
                     versionId, record.getBlockCount(), record.getRequirementCount(), record.getDurationMs());
+            // Entity → BO：JSON 列反序列化回列表字段，供 web 层转 VO 展示
             return toBO(versionId, record, items.stream().map(this::entityToBO).toList());
         } catch (RuntimeException e) {
+            // ---- 失败收口 ----
+            // 上面任何一步失败（TOS 读取 / AI 调用 / 复核 / 写库）都走到这里：
+            // 1) 落一条 FAILED 执行记录（含原因与耗时）——失败可诊断，前端能展示、可重跑；
+            //    此时需求表零写入（事务未开始或已回滚），版本本体零影响
+            // 2) 原异常继续上抛，由 GlobalExceptionHandler 转成 ServiceResult.fail 给前端。
+            //    这里只记录、不吞异常：吞掉会让前端误以为成功
             recordFailure(versionId, e.getMessage(), System.currentTimeMillis() - start);
             throw e;
         }

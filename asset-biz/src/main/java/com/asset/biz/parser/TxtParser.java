@@ -6,7 +6,8 @@ import org.springframework.stereotype.Component;
 /**
  * TXT 与 MD 当前行为一致，仍独立成策略：两者的"解析"语义将来可能分化。
  */
-@Component
+// Bean 名即策略键，同 MdParser
+@Component("txt")
 public class TxtParser implements DocumentParser {
 
     /** 策略注册键：txt */

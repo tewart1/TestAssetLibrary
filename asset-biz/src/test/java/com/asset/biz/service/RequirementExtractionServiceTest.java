@@ -29,6 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -78,8 +79,10 @@ class RequirementExtractionServiceTest {
         when(documentService.getActiveOrThrow(DOCUMENT_ID)).thenReturn(new DocumentEntity());
         // mock 事务管理器：execute 直接跑回调，事务边界行为由集成验收覆盖
         TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
+        // 构造器已改 Lombok @RequiredArgsConstructor：parsers 为 fileType → 策略的 Map
+        // （生产环境由 Spring 按 Bean 名注入，见 @Component("md")）
         service = new RequirementExtractionServiceImpl(versionMapper, documentService, tosUtil,
-                List.of(new MdParser()), aiClient, itemMapper, extractionMapper, currentUser, tx);
+                Map.of("md", new MdParser()), aiClient, itemMapper, extractionMapper, currentUser, tx);
     }
 
     private DocumentVersionEntity version(int versionNo) {

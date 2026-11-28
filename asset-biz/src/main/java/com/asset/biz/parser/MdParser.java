@@ -6,7 +6,9 @@ import org.springframework.stereotype.Component;
 /**
  * Markdown 即纯文本：只做编码解码，不识别 / 裁剪任何 Markdown 结构。
  */
-@Component
+// Bean 名即策略键：Spring 注入 Map<String, DocumentParser> 时以 Bean 名为 key，
+// 注册成 fileType 后 parsers.get("md") 才能命中（见 RequirementExtractionServiceImpl）
+@Component("md")
 public class MdParser implements DocumentParser {
 
     /** 策略注册键：md */

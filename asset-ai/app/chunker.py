@@ -23,6 +23,7 @@ class Block:
     line_start: int  # 1-based，含
     line_end: int    # 1-based，含
     text: str
+    # 每次创建新对象时，都调用一次 list() 生成一个全新的空列表，否则在类定义时就会产生这个对象的list，创建多个对象就会共享一个list
     heading_path: list[str] = field(default_factory=list)
 
 
@@ -30,6 +31,7 @@ def chunk(text: str, file_type: str) -> list[Block]:
     """把解析产物切为有序块。空白文档返回空列表；块按行号升序、互不重叠。"""
     if not text.strip():
         return []
+
     lines = text.split("\n")
     if file_type == "md":
         sections = _md_sections(lines)
@@ -59,7 +61,9 @@ def _md_sections(lines: list[str]) -> list[tuple[int, int, list[str]]]:
     用 markdown-it 的 token 而非正则：代码围栏里的 "# xxx" 不是标题。
     """
     tokens = MarkdownIt("commonmark").parse("\n".join(lines))
+
     headings: list[tuple[int, int, str]] = []  # (line0, level, title)
+
     for i, tok in enumerate(tokens):
         if tok.type == "heading_open" and tok.map:
             level = int(tok.tag[1:])

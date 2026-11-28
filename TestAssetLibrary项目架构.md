@@ -4,7 +4,7 @@
 
 ### 前端
 
-**独立仓库，前后端分离**：`/Users/jason/Trae/test-asset-library-ui`（与后端仓库平级，命名对齐 `med-intelli-ops-ui` 习惯）。
+**独立仓库，前后端分离**：`/Users/jason/Trae/test-asset-library-ui`。
 
 - 技术栈：Vue 3 + Element Plus + Vite 6 + axios，Node 24
 - 页面：项目选择/新建 → 上传（意图二选一：新建逻辑文档 / 上传新版本）→ 判重结果提示 → 版本列表
@@ -28,14 +28,6 @@
 | MyBatis Starter | **3.0.5** | 官方对应表：starter 3.0 支持 Boot 3.2–3.5；starter 4.0 要求 Boot 4.0+，不可混用 |
 | Druid Starter | `druid-spring-boot-3-starter` **1.2.28** | 官方按 Boot 大版本分别提供 2/3/4 三套 starter，Boot 3.x 不可用默认的 `druid-spring-boot-starter` |
 | 对象存储 SDK | `ve-tos-java-sdk` **2.9.19** | Maven 中央仓库可得，无需公司私服；SDK 自带的 jackson-databind 2.12.5（含已知 CVE）由 Boot parent 仲裁至托管版本 |
-
-以上版本均已落在根 POM 的 `dependencyManagement` 中统一仲裁，子模块不写版本号。MySQL 驱动 `mysql-connector-j` 为 runtime scope：编译期只依赖 JDBC 接口，防止误用厂商具体类。
-
-**已知债务（明确记录）**：Spring Boot 3.5.x 的 OSS 免费支持已于 2026-06 结束，不再获得社区安全补丁（企业付费支持至 2032-06）。本项目为学习型、不对公网暴露，判定该风险可接受。若将来转为对外服务，须升级至受支持分支。
-
-**不跟随参考项目的 2.7.x**：该分支 OSS 支持已于 2023-06 结束，停更两年以上，新项目不应从停更分支起步。
-
-**命名空间注意**：Boot 3.x 起全面使用 `jakarta.*` 而非 `javax.*`。若后续引入公司内部 jar（如网关 SDK），凡依赖 `javax.servlet` 者将直接报 `NoClassDefFoundError`，需先验证兼容性。
 
 <br />
 

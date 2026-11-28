@@ -1,4 +1,12 @@
-"""跨进程契约模型。与 Java 复核侧共享，字段改动视为破坏性变更。"""
+"""
+跨进程契约模型
+| 模型                                              | 守的边界            | 作用 |
+|--------------------------------------------------|-------------------|---------------------------------------------------------------------------|
+| ExtractRequest                                   | Java → Python 入口 | 请求体必须有 version_id / file_type / text，缺了或类型不对，FastAPI 直接拒收 |
+| BlockExtraction / RequirementDraft / Uncertainty | LLM → 代码         | 模型输出的 JSON 必须长这样才算合法——这就是三道闸门里的第一道 |
+| RequirementOut / BlockOut / ExtractResponse      | Python → Java 出口 | 返回体结构固定，Java 侧的 AiRequirement 等 DTO 与它一一对应 |
+
+"""
 
 from typing import Literal
 
