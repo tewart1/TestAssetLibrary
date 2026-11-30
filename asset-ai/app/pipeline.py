@@ -30,10 +30,26 @@ MAX_RETRIES = 2  # 每块重试上限（共 3 次尝试）
 # 闸门语义从“逐字节子串”宽化为“转义等价子串”；先严格后等价，防编造能力不变。
 _MD_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|~<>])")
 
+# 行内格式标记剥除（同样与 Java 侧共享契约）：列表符 / 标题符 / 加粗 / 斜体 / 行内代码。
+# 背景：钉钉导出的块常见 `*   **校验项**：描述` 结构，模型引文时丢掉 `**` 与 `*` 列表符，
+# 其余内容逐字一致（实测 18 条引文公共子串长达 60–100 字，仅断在标记处）。
+# 剥除只作用在块侧、引文侧永不剥字符——伪造方向（模型多输出标记字符披皮）依然拒杀；
+# 已知代价：原文含字面星号（如 3*4）被剥后，伪造“345”可能蒙混，需求文档中可忽略。
+_LIST_OR_HEADING = re.compile(r"^[ \t]*(?:[-*+•]|#{1,6})[ \t]+", re.MULTILINE)
+
 
 def _unescape_markdown(s: str) -> str:
     """解包 Markdown 转义序列：\后跟可转义标点 → 去掉反斜杠。"""
     return _MD_ESCAPE.sub(r"\1", s)
+
+
+def _strip_inline_formatting(s: str) -> str:
+    """剥除行内 Markdown 格式标记（列表/标题符 + 加粗/斜体/行内代码），仅用于块侧比较。"""
+    s = _LIST_OR_HEADING.sub("", s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", s)
+    s = re.sub(r"\*(.+?)\*", r"\1", s)
+    s = re.sub(r"`(.+?)`", r"\1", s)
+    return s
 
 
 class ExtractionError(Exception):
@@ -68,10 +84,18 @@ def validate_block_output(raw: str, block: Block) -> BlockExtraction:
 
 
 def _quote_supported(quote: str, block_text: str) -> bool:
-    """引文闸门：严格子串命中直接通过；否则解包两侧转义后等价比较。"""
+    """引文闸门三级匹配：严格子串 → 转义等价 → 块侧去格式等价。
+
+    三级只宽不放原则：剥除/解包仅作用于块侧，引文侧字符永不削减，
+    防的是误杀忠实引用（转义/格式标记形态差），不是放水编造。
+    """
     if quote in block_text:
         return True
-    return _unescape_markdown(quote) in _unescape_markdown(block_text)
+    unescaped_quote = _unescape_markdown(quote)
+    unescaped_block = _unescape_markdown(block_text)
+    if unescaped_quote in unescaped_block:
+        return True
+    return unescaped_quote in _strip_inline_formatting(unescaped_block)
 
 
 def run_pipeline(version_id: int, text: str, file_type: str, llm: LlmClient) -> ExtractResponse:
@@ -96,7 +120,6 @@ def run_pipeline(version_id: int, text: str, file_type: str, llm: LlmClient) -> 
                 line_end=block.line_end,
                 source_quote=draft.quote,
                 business_rules=draft.business_rules,
-                acceptance_criteria=draft.acceptance_criteria,
                 uncertainties=draft.uncertainties,
             ))
 

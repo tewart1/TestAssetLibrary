@@ -29,7 +29,6 @@ class RequirementDraft(BaseModel):
     title: str
     quote: str
     business_rules: list[str] = Field(default_factory=list)
-    acceptance_criteria: list[str] = Field(default_factory=list)
     uncertainties: list[Uncertainty] = Field(default_factory=list)
 
 
@@ -59,7 +58,6 @@ class RequirementOut(BaseModel):
     line_end: int
     source_quote: str
     business_rules: list[str]
-    acceptance_criteria: list[str]
     uncertainties: list[Uncertainty]
 
 

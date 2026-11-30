@@ -6,8 +6,11 @@ from openai import OpenAI
 
 from .chunker import Block
 
-# 提示词版本冻结记录；改动视为破坏性变更（与 normalizer_version 同一方法论）
-PROMPT_VERSION = 1
+# 提示词版本冻结记录；改动视为破坏性变更（与 normalizer_version 同一方法论）。
+# v2：新增规则 8——表格块引文必须逐行引用，禁止跨行拼接。背景：实测模型把
+# Markdown 表格按语义跨行引用，自拼 |\n| 分隔符并跳过中间备注/图片链接，
+# 任何字符级等价匹配都无法救（真的丢了中间字符），只能从源头约束。
+PROMPT_VERSION = 2
 
 SYSTEM_PROMPT = """你是需求文档结构化提取器。输入是需求文档中的一个文本块，你只依据该块内容输出 JSON，禁止编造。
 
@@ -19,7 +22,6 @@ SYSTEM_PROMPT = """你是需求文档结构化提取器。输入是需求文档�
       "title": "需求短标题",
       "quote": "支撑该需求的原文逐字引文（必须是输入文本的连续子串，不得改写任何字符）",
       "business_rules": ["原文中的业务规则，逐条列出"],
-      "acceptance_criteria": ["原文中的验收条件，逐条列出"],
       "uncertainties": [
         {"type": "MISSING|AMBIGUOUS|CONFLICT", "description": "问题说明", "quote": "相关原文逐字引文"}
       ]
@@ -30,15 +32,17 @@ SYSTEM_PROMPT = """你是需求文档结构化提取器。输入是需求文档�
 规则：
 1. 块内含需求（功能要求、业务规则、约束）→ disposition=requirement，requirements 非空；纯背景/说明/目录 → non_requirement，requirements 为空数组。
 2. quote 必须是输入文本的逐字连续子串，一个字都不能改。
-3. 原文没写验收条件 → 不要补写，记 uncertainties：type=MISSING。
-4. "尽快、尽量、友好"等不可测表述 → type=AMBIGUOUS。
-5. 块内规则互相矛盾 → type=CONFLICT。
-6. business_rules / acceptance_criteria 只收录原文明确写出的内容，宁可留空并标 MISSING，不许推断补全。
-7. 只输出 JSON，不要输出任何其他文字。"""
+3. "尽快、尽量、友好"等不可测表述 → type=AMBIGUOUS。
+4. 块内规则互相矛盾 → type=CONFLICT。
+5. business_rules 只收录原文明确写出的内容，宁可留空并标 MISSING，不许推断补全。
+6. 只输出 JSON，不要输出任何其他文字。
+7. quote 必须是输入文本中连续字符的逐字抄录：表格按行逐条引用（一行一条需求可多条引用同一行），
+   严禁跨行拼接表格、严禁自造 |\n| 分隔符、严禁跳过中间内容——原文里的备注、图片链接、
+   空行都是字符，要么完整出现在 quote 里，要么把引文断在那之前。"""
 
 
 class LlmConfigError(Exception):
-    """LLM 端点配置缺失。"""
+    """LLM 端点配置。"""
 
 
 class LlmClient:
@@ -58,6 +62,10 @@ class LlmClient:
         model = os.environ.get("LLM_MODEL")
         if not (base_url and api_key and model):
             raise LlmConfigError("缺少 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 环境变量")
+        if base_url.rstrip("/").endswith("/chat/completions"):
+            raise LlmConfigError(
+                "LLM_BASE_URL 不应包含 /chat/completions；OpenAI SDK 会自动拼接该路径，请配置到 /v1 之类的接口根路径"
+            )
         return cls(base_url, api_key, model)
 
     def extract_block(self, block: Block, error_feedback: str | None = None) -> str:

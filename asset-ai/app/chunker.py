@@ -11,8 +11,10 @@ from dataclasses import dataclass, field
 
 from markdown_it import MarkdownIt
 
-# 单块字符上限：超过则按段落二次切分。取值兼顾主流模型上下文与逐块调用成本
-MAX_BLOCK_CHARS = 4000
+# 单块字符上限：超过则按段落二次切分。取值兼顾主流模型上下文与逐块调用成本。
+# 上限还受中转端点制约：实测其会掐断约 60s 的流式连接，3745 字块生成约 3130 tokens
+# 需 43-48s，已贴边（实测一次 62s 被掐）；2000 字块约 25s，留足安全余量。
+MAX_BLOCK_CHARS = 3000
 
 
 @dataclass
