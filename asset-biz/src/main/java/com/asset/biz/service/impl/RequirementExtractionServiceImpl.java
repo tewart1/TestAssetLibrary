@@ -54,11 +54,18 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
     private static final Set<String> UNCERTAINTY_TYPES = Set.of("MISSING", "AMBIGUOUS", "CONFLICT");
 
     /**
-     * Markdown 转义解包（与 Python 闸门侧 app.pipeline._unescape_markdown 共享同一契约，改动须两侧同步）：
-     * \| → |、\\ → \ 等。背景：模型把 \| 读作转义后的 |，引文里没有反斜杠，
-     * 严格逐字校验会误杀忠实引用。复核语义从“逐字节子串”宽化为“转义等价子串”，先严格后等价。
+     * Markdown 转义解包 + 行内格式剥除（与 Python 闸门侧 app.pipeline 共享同一契约，改动须两侧同步）：
+     * \| → |、\\ → \；列表/标题符与 `**` 加粗、`*` 斜体、`` ` `` 行内代码剥除（仅块侧）。
+     * 背景：模型把转义/格式标记读作渲染语义，引文里没有反斜杠与星号；
+     * 严格逐字校验会误杀忠实引用。复核语义“先严格后等价”，剥除只作用块侧，
+     * 引文侧字符永不削减——伪造方向依然拒杀；已知代价：原文含字面星号（3*4）
+     * 被剥后伪造“345”可能蒙混，需求文档中可忽略。
      */
     private static final Pattern MD_ESCAPE = Pattern.compile("\\\\([\\\\`*_{}\\[\\]()#+\\-.!|~<>])");
+    private static final Pattern LIST_OR_HEADING = Pattern.compile("^[ \\t]*(?:[-*+•]|#{1,6})[ \\t]+", Pattern.MULTILINE);
+    private static final Pattern BOLD = Pattern.compile("\\*\\*(.+?)\\*\\*");
+    private static final Pattern ITALIC = Pattern.compile("\\*(.+?)\\*");
+    private static final Pattern CODE_SPAN = Pattern.compile("`(.+?)`");
 
     private final DocumentVersionMapper versionMapper;
     private final DocumentService documentService;
@@ -235,13 +242,24 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
         return new BizException(ErrorCodes.EXTRACTION_RESULT_INVALID, "提取结果复核失败：" + reason);
     }
 
-    /** 引文复核：严格子串命中直接通过；否则解包两侧 Markdown 转义后等价比较 */
+    /** 引文复核三级匹配：严格子串 → 转义等价 → 块侧去格式等价。剥除仅作用块侧，引文侧永不削减 */
     private static boolean quoteSupported(String quote, String blockText) {
         if (blockText.contains(quote)) {
             return true;
         }
         String unescapedQuote = MD_ESCAPE.matcher(quote).replaceAll("$1");
-        return MD_ESCAPE.matcher(blockText).replaceAll("$1").contains(unescapedQuote);
+        String unescapedBlock = MD_ESCAPE.matcher(blockText).replaceAll("$1");
+        return unescapedBlock.contains(unescapedQuote)
+                || stripInlineFormatting(unescapedBlock).contains(unescapedQuote);
+    }
+
+    /** 列表/标题符先行，再剥成对加粗、斜体、行内代码；与 Python 侧 _strip_inline_formatting 逐条对应 */
+    private static String stripInlineFormatting(String s) {
+        String r = LIST_OR_HEADING.matcher(s).replaceAll("");
+        r = BOLD.matcher(r).replaceAll("$1");
+        r = ITALIC.matcher(r).replaceAll("$1");
+        r = CODE_SPAN.matcher(r).replaceAll("$1");
+        return r;
     }
 
     private List<RequirementItemEntity> toEntities(AiExtractionResult result, Long versionId) {
@@ -257,7 +275,6 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
             entity.setLineEnd(req.getLineEnd());
             entity.setSourceQuote(req.getSourceQuote());
             entity.setBusinessRules(writeJson(req.getBusinessRules() == null ? List.of() : req.getBusinessRules()));
-            entity.setAcceptanceCriteria(writeJson(req.getAcceptanceCriteria() == null ? List.of() : req.getAcceptanceCriteria()));
             entity.setUncertainties(writeJson(req.getUncertainties() == null ? List.of() : req.getUncertainties()));
             entity.setCreateBy(currentUser.getUserId());
             items.add(entity);
@@ -275,7 +292,6 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
                 .lineEnd(entity.getLineEnd())
                 .sourceQuote(entity.getSourceQuote())
                 .businessRules(readJson(entity.getBusinessRules(), new TypeReference<List<String>>() {}))
-                .acceptanceCriteria(readJson(entity.getAcceptanceCriteria(), new TypeReference<List<String>>() {}))
                 .uncertainties(readJson(entity.getUncertainties(), new TypeReference<List<UncertaintyBO>>() {}))
                 .build();
     }

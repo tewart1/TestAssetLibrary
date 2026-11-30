@@ -29,7 +29,5 @@ public class RequirementBO {
 
     private List<String> businessRules;
 
-    private List<String> acceptanceCriteria;
-
     private List<UncertaintyBO> uncertainties;
 }

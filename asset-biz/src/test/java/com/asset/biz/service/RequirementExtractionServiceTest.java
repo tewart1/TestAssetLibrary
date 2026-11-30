@@ -111,7 +111,7 @@ class RequirementExtractionServiceTest {
 
         AiUncertainty unc = new AiUncertainty();
         unc.setType("MISSING");
-        unc.setDescription("未写验收条件");
+        unc.setDescription("缺少明确约束条件");
         unc.setQuote(QUOTE);
 
         AiRequirement req = new AiRequirement();
@@ -123,7 +123,6 @@ class RequirementExtractionServiceTest {
         req.setLineEnd(3);
         req.setSourceQuote(QUOTE);
         req.setBusinessRules(List.of(QUOTE));
-        req.setAcceptanceCriteria(List.of());
         req.setUncertainties(List.of(unc));
 
         AiExtractionResult result = new AiExtractionResult();
@@ -229,6 +228,35 @@ class RequirementExtractionServiceTest {
         verify(itemMapper, never()).insertBatch(anyList());
     }
 
+    @Test
+    @DisplayName("复核：行内格式等价——块内 *   **项**：描述，引文丢标记 → 通过")
+    void inlineFormattingQuoteAccepted() {
+        String text = "## 条码采集\n\n*   **错误扫码校验**：校验“包装类型”与扫码字段是否一致。";
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        when(tosUtil.getBytes("100/10/1")).thenReturn(text.getBytes(StandardCharsets.UTF_8));
+        when(aiClient.extract(VERSION_ID, "md", text))
+                .thenReturn(resultWith(text, "错误扫码校验：校验“包装类型”与扫码字段是否一致。"));
+
+        ExtractionResultBO bo = service.extract(VERSION_ID);
+
+        assertEquals("SUCCESS", bo.getStatus());
+        assertEquals(1, bo.getRequirements().size());
+    }
+
+    @Test
+    @DisplayName("复核：去格式等价不放过编造——改内容一个字照样拒绝")
+    void fabricatedQuoteRejectedAfterFormatStrip() {
+        String text = "## 条码采集\n\n*   **错误扫码校验**：校验“包装类型”与扫码字段是否一致。";
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        when(tosUtil.getBytes("100/10/1")).thenReturn(text.getBytes(StandardCharsets.UTF_8));
+        when(aiClient.extract(VERSION_ID, "md", text))
+                .thenReturn(resultWith(text, "错误扫码校验：校验“包装类型”与扫码字段是否不一致。"));
+
+        BizException e = assertThrows(BizException.class, () -> service.extract(VERSION_ID));
+        assertEquals(ErrorCodes.EXTRACTION_RESULT_INVALID, e.getCode());
+        verify(itemMapper, never()).insertBatch(anyList());
+    }
+
     /** 块覆盖 1..3 行且文本逐字回放；quote 为模型实际输出（允许与块文本存在转义形态差） */
     private AiExtractionResult resultWith(String text, String quote) {
         AiBlock block = new AiBlock();
@@ -247,7 +275,6 @@ class RequirementExtractionServiceTest {
         req.setLineEnd(3);
         req.setSourceQuote(quote);
         req.setBusinessRules(List.of(quote));
-        req.setAcceptanceCriteria(List.of());
         req.setUncertainties(List.of());
 
         AiExtractionResult result = new AiExtractionResult();
@@ -323,8 +350,7 @@ class RequirementExtractionServiceTest {
         entity.setLineEnd(3);
         entity.setSourceQuote(QUOTE);
         entity.setBusinessRules("[\"" + QUOTE + "\"]");
-        entity.setAcceptanceCriteria("[]");
-        entity.setUncertainties("[{\"type\":\"MISSING\",\"description\":\"未写验收条件\",\"quote\":\"" + QUOTE + "\"}]");
+        entity.setUncertainties("[{\"type\":\"MISSING\",\"description\":\"缺少明确约束条件\",\"quote\":\"" + QUOTE + "\"}]");
         when(itemMapper.selectByVersionId(VERSION_ID)).thenReturn(List.of(entity));
         when(extractionMapper.selectLatestByVersionId(VERSION_ID)).thenReturn(null);
 

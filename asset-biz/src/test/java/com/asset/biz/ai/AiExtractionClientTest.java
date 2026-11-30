@@ -58,7 +58,7 @@ class AiExtractionClientTest {
                  "blocks":[{"block_id":"B1","heading_path":["登录"],"line_start":1,"line_end":3,"text":"原文"}],
                  "requirements":[{"seq":1,"title":"t","block_id":"B1","heading_path":["登录"],
                    "line_start":1,"line_end":3,"source_quote":"原文",
-                   "business_rules":["原文"],"acceptance_criteria":[],
+                   "business_rules":["原文"],
                    "uncertainties":[{"type":"MISSING","description":"d","quote":"原文"}]}]}
                 """);
         AiExtractionResult result = client.extract(500L, "md", "原文");

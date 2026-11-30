@@ -38,9 +38,6 @@ public class RequirementItemEntity {
     /** 业务规则，JSON 字符串数组 */
     private String businessRules;
 
-    /** 验收条件，JSON 字符串数组 */
-    private String acceptanceCriteria;
-
     /** 不确定性 [{type,description,quote}]，JSON 字符串 */
     private String uncertainties;
 

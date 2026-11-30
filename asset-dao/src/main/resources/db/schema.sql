@@ -93,7 +93,6 @@ CREATE TABLE IF NOT EXISTS `requirement_item`
     `line_end`            INT          NOT NULL COMMENT '来源块结束行，1-based 含',
     `source_quote`        TEXT         NOT NULL COMMENT '支撑需求的原文逐字引文',
     `business_rules`      JSON         NOT NULL COMMENT '业务规则，JSON 字符串数组',
-    `acceptance_criteria` JSON         NOT NULL COMMENT '验收条件，JSON 字符串数组',
     `uncertainties`       JSON         NOT NULL COMMENT '不确定性 [{type,description,quote}]',
     `create_by`           BIGINT       NOT NULL COMMENT '提取发起人 id',
     `create_time`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',

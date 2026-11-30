@@ -24,7 +24,5 @@ public class AiRequirement {
 
     private List<String> businessRules;
 
-    private List<String> acceptanceCriteria;
-
     private List<AiUncertainty> uncertainties;
 }

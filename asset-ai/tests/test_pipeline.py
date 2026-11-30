@@ -20,8 +20,7 @@ def _ok_json(quote="用户名或密码错误时提示「账号或密码错误」
             "title": "登录失败提示",
             "quote": quote,
             "business_rules": ["用户名或密码错误时提示「账号或密码错误」"],
-            "acceptance_criteria": [],
-            "uncertainties": [{"type": "MISSING", "description": "未写验收条件",
+            "uncertainties": [{"type": "MISSING", "description": "缺少明确约束条件",
                                "quote": "用户名或密码错误时提示「账号或密码错误」。"}],
         }],
     }, ensure_ascii=False)
@@ -101,7 +100,6 @@ def _escaped_ok_json(quote="标识(4)|批次(7)|序列(10)"):
             "title": "码段结构",
             "quote": quote,
             "business_rules": [],
-            "acceptance_criteria": [],
             "uncertainties": [],
         }],
     }, ensure_ascii=False)
@@ -117,6 +115,38 @@ def test_fabricated_quote_still_rejected_after_unescape():
     """闸门 2：等价宽限不放过编造——解包转义后仍非子串则拒绝。"""
     with pytest.raises(ValueError, match="逐字子串"):
         validate_block_output(_escaped_ok_json(quote="标识(4)|批次(99)"), ESCAPED_BLOCK)
+
+
+FORMATTED_BLOCK = Block(block_id="B3", line_start=1, line_end=3,
+                        text="## 条码采集\n\n*   **错误扫码校验**：校验“包装类型”与扫码字段是否一致。",
+                        heading_path=["条码采集"])
+
+
+def _formatted_ok_json(quote="错误扫码校验：校验“包装类型”与扫码字段是否一致。"):
+    """钉钉导出风格：列表符 + 加粗标记包着校验项，模型引文丢掉标记的合法样本。"""
+    return json.dumps({
+        "disposition": "requirement",
+        "requirements": [{
+            "title": "错误扫码校验",
+            "quote": quote,
+            "business_rules": [],
+            "uncertainties": [],
+        }],
+    }, ensure_ascii=False)
+
+
+def test_inline_formatting_quote_accepted():
+    """闸门 2：块侧去格式等价——块内 `*   **项**：描述`，引文丢标记仍判为忠实引用。"""
+    result = validate_block_output(_formatted_ok_json(), FORMATTED_BLOCK)
+    assert len(result.requirements) == 1
+
+
+def test_fabricated_quote_rejected_after_format_strip():
+    """闸门 2：去格式等价不放过编造——改了内容一个字照样拒绝。"""
+    with pytest.raises(ValueError, match="逐字子串"):
+        validate_block_output(
+            _formatted_ok_json(quote="错误扫码校验：校验“包装类型”与扫码字段是否不一致。"),
+            FORMATTED_BLOCK)
 
 
 # ---- 重试与整体失败 ----
@@ -158,7 +188,7 @@ def test_multi_block_seq_and_non_requirement():
         json.dumps({"disposition": "requirement", "requirements": [{
             "title": "大小上限", "quote": "上传文件不得超过 20MB。",
             "business_rules": ["上传文件不得超过 20MB"],
-            "acceptance_criteria": ["上传文件不得超过 20MB"], "uncertainties": [],
+            "uncertainties": [],
         }]}, ensure_ascii=False),
     ]
     llm = FakeLlm(responses)

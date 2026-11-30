@@ -49,7 +49,6 @@ public class RequirementController {
                         .lineEnd(req.getLineEnd())
                         .sourceQuote(req.getSourceQuote())
                         .businessRules(req.getBusinessRules())
-                        .acceptanceCriteria(req.getAcceptanceCriteria())
                         .uncertainties(req.getUncertainties().stream()
                                 .map(unc -> UncertaintyVO.builder()
                                         .type(unc.getType())

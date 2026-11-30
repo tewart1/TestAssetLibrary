@@ -26,7 +26,5 @@ public class RequirementVO {
 
     private List<String> businessRules;
 
-    private List<String> acceptanceCriteria;
-
     private List<UncertaintyVO> uncertainties;
 }
