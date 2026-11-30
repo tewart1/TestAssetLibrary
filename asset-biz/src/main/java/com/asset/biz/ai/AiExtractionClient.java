@@ -50,6 +50,7 @@ public class AiExtractionClient {
      */
     public AiExtractionResult extract(Long versionId, String fileType, String text) {
         String body;
+        // 序列化请求体 把map变成json字符串
         try {
             body = MAPPER.writeValueAsString(Map.of(
                     "version_id", versionId, "file_type", fileType, "text", text));
