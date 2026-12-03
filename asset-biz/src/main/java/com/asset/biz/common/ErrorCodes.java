@@ -33,6 +33,14 @@ public final class ErrorCodes {
     public static final String EXTRACTION_FAILED = "EXTRACTION_FAILED";
     public static final String EXTRACTION_RESULT_INVALID = "EXTRACTION_RESULT_INVALID";
 
+    // 1.3 测试用例草稿
+    public static final String TEST_SKILL_NOT_FOUND = "TEST_SKILL_NOT_FOUND";
+    public static final String TEST_SKILL_NAME_DUPLICATED = "TEST_SKILL_NAME_DUPLICATED";
+    public static final String REQUIREMENT_NOT_EXTRACTED = "REQUIREMENT_NOT_EXTRACTED";
+    public static final String CASE_GENERATION_VERSION_UNSUPPORTED = "CASE_GENERATION_VERSION_UNSUPPORTED";
+    public static final String CASE_GENERATION_FAILED = "CASE_GENERATION_FAILED";
+    public static final String CASE_GENERATION_RESULT_INVALID = "CASE_GENERATION_RESULT_INVALID";
+
     /** 常量类，禁实例化 */
     private ErrorCodes() {
     }

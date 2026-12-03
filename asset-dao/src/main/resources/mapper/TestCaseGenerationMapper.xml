@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.asset.dao.mapper.TestCaseGenerationMapper">
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id"
+            parameterType="com.asset.dao.entity.TestCaseGenerationEntity">
+        INSERT INTO test_case_generation (document_version_id, status,
+                                          test_skill_id, test_skill_version,
+                                          model, prompt_version, case_count,
+                                          error_message, duration_ms, create_by)
+        VALUES (#{documentVersionId}, #{status},
+                #{testSkillId}, #{testSkillVersion},
+                #{model}, #{promptVersion}, #{caseCount},
+                #{errorMessage}, #{durationMs}, #{createBy})
+    </insert>
+
+    <select id="selectLatestByVersionId" resultType="com.asset.dao.entity.TestCaseGenerationEntity">
+        SELECT id, document_version_id, status, test_skill_id, test_skill_version,
+               model, prompt_version, case_count, error_message, duration_ms,
+               create_by, create_time
+        FROM test_case_generation
+        WHERE document_version_id = #{documentVersionId}
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+</mapper>

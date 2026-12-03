@@ -181,6 +181,49 @@ LLM_BASE_URL=... LLM_API_KEY=... LLM_MODEL=... .venv/bin/uvicorn app.main:app --
 
 <br />
 
+## 1.3 测试用例草稿生成（2026-11-30 已实现）
+
+**形态：LLM 增强型 Workflow，不是 Agent。** 读取已成功提取的需求条目和数据库中的测试规范配置，调用 asset-ai 生成固定字段的测试用例草稿，Java 复核后整版本替换草稿并追加执行记录。
+
+### 组件划分
+
+```
+asset-ai/（独立 Python 服务）
+  app/case_generator.py     固定 prompt、输出 schema 闸门、覆盖 / 追溯校验、重试
+  POST /generate-cases      生成测试用例草稿，整体失败转 422
+
+asset-biz
+  ai/AiGenerateCasesClient          JDK HttpClient 同步调用，异常转译错误码
+  service/TestSkillService          测试规范配置：只增版本、active 查询
+  service/TestCaseDraftService      生成编排：读需求 / 规范 → 调 AI → 复核 → 事务替换
+
+asset-web
+  TestSkillController      POST /api/test-skills、GET /api/test-skills/active、GET /api/test-skills/{id}
+  TestCaseController       POST /api/documents/versions/{id}/test-cases/generate
+                           GET  /api/documents/versions/{id}/test-cases
+
+asset-dao
+  test_skill                测试规范版本；content_json 固定结构
+  test_case_draft           用例草稿；重跑生成整版本替换
+  test_case_generation      生成执行记录；失败也落 FAILED
+```
+
+### 关键约定
+
+- **测试规范必须手动创建**：没有 active 配置时生成直接失败，不自动初始化默认值
+- **生成入口手动触发**：需求提取成功后由版本详情页调用生成接口
+- **固定用例字段**：`title / preconditions / steps / expected_result / priority / case_type / risk_points / requirement_seq / requirement_title`
+- **需求追溯由快照落库**：`requirement_title / requirement_quote / requirement_block_id` 来自已存需求条目，生成服务不信任模型自报标题
+- **覆盖最小闸门**：有需求条目时，每个需求至少生成 1 条用例；无需求条目则允许空草稿
+- **失败保留旧草稿**：AI 失败或复核失败只落 FAILED 执行记录，不删除上一版草稿
+
+### 验证状态
+
+- Python 37 测全绿：新增生成管道 schema / 追溯 / 覆盖 / 重试测试
+- Java `mvn test` 全绿：新增测试规范版本创建、用例草稿事务替换、失败记录、复核拒绝
+
+<br />
+
 ## 数据表结构
 
 ### document（逻辑文档）

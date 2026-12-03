@@ -5,6 +5,7 @@ import os
 from openai import OpenAI
 
 from .chunker import Block
+from .schema import GenerateCasesRequest
 
 # 提示词版本冻结记录；改动视为破坏性变更（与 normalizer_version 同一方法论）。
 # v2：新增规则 8——表格块引文必须逐行引用，禁止跨行拼接。背景：实测模型把
@@ -91,6 +92,29 @@ class LlmClient:
         parts: list[str] = []
         for event in stream:
             # 末尾事件（携带 usage）choices 为空，需判空
+            if event.choices and event.choices[0].delta and event.choices[0].delta.content:
+                parts.append(event.choices[0].delta.content)
+        return "".join(parts)
+
+    def generate_cases(self, req: GenerateCasesRequest, error_feedback: str | None = None) -> str:
+        """调用 LLM 生成测试用例草稿；校验在 case_generator。"""
+        from .case_generator import get_system_prompt, build_user_prompt
+
+        user = build_user_prompt(req)
+        if error_feedback:
+            user += f"\n\n上次输出未通过程序校验，错误如下，请修正后重新输出完整 JSON：\n{error_feedback}"
+        stream = self._client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": get_system_prompt(req)},
+                {"role": "user", "content": user},
+            ],
+            response_format={"type": "json_object"},
+            temperature=0,
+            stream=True,
+        )
+        parts: list[str] = []
+        for event in stream:
             if event.choices and event.choices[0].delta and event.choices[0].delta.content:
                 parts.append(event.choices[0].delta.content)
         return "".join(parts)

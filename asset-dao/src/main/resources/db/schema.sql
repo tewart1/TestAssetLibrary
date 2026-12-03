@@ -122,3 +122,97 @@ CREATE TABLE IF NOT EXISTS `requirement_extraction`
     KEY `idx_version_id` (`document_version_id`, `id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='需求提取执行记录';
+
+-- ---------------------------------------------------------------------
+-- test_skill：测试规范 skill 配置，纯提示词模式
+-- content_json 仅存 {"prompt": "..."}；输出字段契约由 asset-ai 代码强制追加，提示词无法改变
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `test_skill`
+(
+    `id`          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `name`        VARCHAR(128) NOT NULL COMMENT '测试规范名称，当前唯一',
+    `description` VARCHAR(512)          DEFAULT NULL COMMENT '说明',
+    `status`      VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE / INACTIVE',
+    `content_json` JSON         NOT NULL COMMENT '固定结构配置',
+    `version_no`  INT          NOT NULL COMMENT '规范版本号，从 1 起',
+    `is_latest`   TINYINT      NOT NULL DEFAULT 1 COMMENT '是否最新版本',
+    `create_by`   BIGINT       NOT NULL COMMENT '创建人 id',
+    `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY uk_test_skill_name_version (name, version_no),
+    KEY `idx_test_skill_active` (`status`, `is_latest`, `version_no`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='测试规范 skill 配置';
+
+-- ---------------------------------------------------------------------
+-- test_case_draft：1.3 生成测试用例草稿
+-- 重跑生成 = 事务内整版本替换，故需 update_time 记录最后一次替换时间
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `test_case_draft`
+(
+    `id`                  BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `document_version_id` BIGINT       NOT NULL COMMENT '所属文档版本 id',
+    `seq`                 INT          NOT NULL COMMENT '版本内序号，从 1 起，展示为 C{seq}',
+    `title`               VARCHAR(512) NOT NULL COMMENT '用例标题',
+    `preconditions`       JSON         NOT NULL COMMENT '前置条件，JSON 字符串数组',
+    `steps`               JSON         NOT NULL COMMENT '步骤，JSON 字符串数组',
+    `expected_result`     TEXT         NOT NULL COMMENT '预期结果',
+    `priority`            VARCHAR(16)  NOT NULL COMMENT 'P0 / P1 / P2 / P3',
+    `case_type`           VARCHAR(32)  NOT NULL COMMENT '正常 / 异常 / 边界 / 回归',
+    `risk_points`         JSON         NOT NULL COMMENT '风险点，JSON 字符串数组',
+    `requirement_seq`     INT          NOT NULL COMMENT '关联需求 version 内 seq',
+    `requirement_title`   VARCHAR(512) NOT NULL COMMENT '关联需求标题快照',
+    `requirement_quote`   TEXT         NOT NULL COMMENT '关联需求原文引文快照',
+    `requirement_block_id` VARCHAR(16)  NOT NULL COMMENT '关联需求来源块 id',
+    `create_by`           BIGINT       NOT NULL COMMENT '首次生成人 id',
+    `create_time`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '首次生成时间',
+    `update_by`           BIGINT       NOT NULL COMMENT '最后生成人 id',
+    `update_time`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后生成时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_draft_version_seq` (`document_version_id`, `seq`),
+    KEY `idx_draft_requirement` (`document_version_id`, `requirement_seq`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='测试用例草稿';
+
+-- ---------------------------------------------------------------------
+-- test_case_generation：测试用例生成执行记录，只增不改
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `test_case_generation`
+(
+    `id`                  BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `document_version_id` BIGINT        NOT NULL COMMENT '所属文档版本 id',
+    `status`              VARCHAR(16)   NOT NULL COMMENT 'SUCCESS / FAILED',
+    `test_skill_id`       BIGINT                 DEFAULT NULL COMMENT '本次使用测试规范 id，失败时可能为空',
+    `test_skill_version`  INT                    DEFAULT NULL COMMENT '本次使用测试规范版本号，失败时可能为空',
+    `model`               VARCHAR(128)           DEFAULT NULL COMMENT '模型名，失败时可能为空',
+    `prompt_version`      INT                    DEFAULT NULL COMMENT '生成提示词版本',
+    `case_count`          INT                    DEFAULT NULL COMMENT '生成用例数',
+    `error_message`       VARCHAR(1024)          DEFAULT NULL COMMENT '失败原因',
+    `duration_ms`         BIGINT        NOT NULL COMMENT '执行耗时毫秒',
+    `create_by`           BIGINT        NOT NULL COMMENT '生成发起人 id',
+    `create_time`         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '执行时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_case_generation_version` (`document_version_id`, `id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='测试用例生成执行记录';
+
+-- ---------------------------------------------------------------------
+-- 测试规范种子数据：默认规范，页面可创建 / 编辑自定义提示词
+-- ---------------------------------------------------------------------
+INSERT INTO `test_skill` (`name`, `description`, `status`, `content_json`, `version_no`, `is_latest`, `create_by`)
+VALUES (
+    '通用功能需求测试规范',
+    '适用于功能/业务流程类需求文档，默认覆盖正向、反向、边界、等价类、状态与场景。',
+    'ACTIVE',
+    '{"prompt":"你是一名资深测试工程师，只基于输入的结构化需求条目和系统测试规范生成测试用例草稿。\\n\\n输入已经从 PRD / 需求说明 / 接口文档中提取为结构化需求，每条包含 requirement_seq、标题、原文引文、业务规则和不确定性。你无需再次解析原始文档。\\n\\n测试设计策略：\\n1. 正向流程：每个核心需求至少设计 1 条 happy path 用例，前置条件、输入、步骤、预期结果必须与需求一致，并明确成功判定标准。\\n2. 反向异常：对需求中明确写出的校验规则、业务规则、错误提示、权限边界、状态约束，优先设计异常用例；预期结果要明确错误码、提示文案、不写库或不改变状态，不产生副作用。\\n3. 边界值：对输入有长度、范围、数量、上下限、可选/可空等约束时，补边界用例，包含边界内、边界值、刚好超界、空值、未传、0、负值或极大值。\\n4. 等价类：对同类输入可划分有效等价类和无效等价类，选取代表值，减少冗余；边界附近取值可同时作为边界和等价类代表。\\n5. 状态与流程：如果需求涉及状态机、多步骤流程、角色权限，设计从初态到终态、中断/回退、非法状态下操作、越权访问、角色切换后的可见性与操作范围。\\n6. 用户场景：对功能类需求，可从需求中归纳 2-3 个典型用户目标或业务场景，设计一条或多条场景用例，覆盖主流程与常见分支。\\n7. 优先级和类型：核心正常路径、关键校验与错误码通常为 P0；边界和次要异常为 P1 或 P2；用例类型要能看出正向、异常、边界、回归等策略。\\n\\n质量自检：\\n- 每个核心需求是否至少有一条正向用例？\\n- 关键输入与约束是否都有反向或异常用例？\\n- 有范围/长度/数量/状态限制的需求是否有边界用例？\\n- 用例是否明确类型和优先级？"}',
+    1,
+    1,
+    1
+)
+ON DUPLICATE KEY UPDATE
+    description = VALUES(description),
+    status = VALUES(status),
+    content_json = VALUES(content_json),
+    version_no = VALUES(version_no),
+    is_latest = VALUES(is_latest),
+    create_by = VALUES(create_by);

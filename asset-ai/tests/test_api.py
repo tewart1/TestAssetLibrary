@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.extractor import PROMPT_VERSION, LlmConfigError
 from app.main import app, get_llm
 from tests.test_pipeline import FakeLlm, _ok_json
+from app.schema import GenerateCasesRequest, RequirementForCase, CaseTestSkill
 
 TEXT = "## 登录\n\n用户名或密码错误时提示「账号或密码错误」。"
 
@@ -38,6 +39,66 @@ def test_extract_failure_422():
     """管道整体失败转 422，message 携带失败原因供 Java 落 FAILED 记录。"""
     client = _client_with(FakeLlm(["坏输出"]))
     resp = client.post("/extract", json={"version_id": 1, "file_type": "md", "text": TEXT})
+    assert resp.status_code == 422
+    assert "重试耗尽" in resp.json()["message"]
+
+
+def _case_request():
+    return {
+        "version_id": 1,
+        "requirements": [{
+            "seq": 1,
+            "title": "登录失败提示",
+            "block_id": "B1",
+            "source_quote": "用户名或密码错误时提示「账号或密码错误」。",
+            "business_rules": ["用户名或密码错误时提示「账号或密码错误」"],
+            "uncertainties": [],
+        }],
+        "test_skill": {
+            "name": "默认测试规范",
+            "version_no": 1,
+            "content": {
+                "purpose": "验证登录错误提示",
+                "traceability_rule": "每条用例必须关联需求 seq",
+            },
+        },
+    }
+
+
+def _case_ok_json():
+    return json.dumps({
+        "cases": [{
+            "seq": 1,
+            "title": "密码错误提示账号或密码错误",
+            "preconditions": [],
+            "steps": ["输入错误密码"],
+            "expected_result": "提示账号或密码错误",
+            "priority": "P1",
+            "case_type": "异常",
+            "risk_points": [],
+            "requirement_seq": 1,
+            "requirement_title": "登录失败提示",
+        }],
+    }, ensure_ascii=False)
+
+
+class FakeCaseLlm(FakeLlm):
+    def generate_cases(self, req, error_feedback=None):
+        return self.extract_block(None, error_feedback)
+
+
+def test_generate_cases_success():
+    client = _client_with(FakeCaseLlm([_case_ok_json()]))
+    resp = client.post("/generate-cases", json=_case_request())
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["model"] == "fake-model"
+    assert body["cases"][0]["requirement_seq"] == 1
+
+
+def test_generate_cases_failure_422():
+    client = _client_with(FakeCaseLlm(["坏输出"]))
+    resp = client.post("/generate-cases", json=_case_request())
     assert resp.status_code == 422
     assert "重试耗尽" in resp.json()["message"]
 

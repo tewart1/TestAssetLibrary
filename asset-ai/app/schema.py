@@ -79,3 +79,54 @@ class ExtractResponse(BaseModel):
     prompt_version: int
     blocks: list[BlockOut]
     requirements: list[RequirementOut]
+
+
+class RequirementForCase(BaseModel):
+    """用例生成输入：Java 已落库需求条目的最小契约。"""
+
+    seq: int
+    title: str
+    block_id: str
+    source_quote: str
+    business_rules: list[str] = Field(default_factory=list)
+    uncertainties: list[Uncertainty] = Field(default_factory=list)
+
+
+class CaseTestSkill(BaseModel):
+    """用例生成输入：测试规范固定结构。"""
+
+    name: str
+    version_no: int
+    content: dict
+
+
+class GenerateCasesRequest(BaseModel):
+    """POST /generate-cases 入参。"""
+
+    version_id: int
+    requirements: list[RequirementForCase]
+    test_skill: CaseTestSkill
+
+
+class CaseDraft(BaseModel):
+    """单条测试用例草稿输出。"""
+
+    seq: int
+    title: str
+    preconditions: list[str] = Field(default_factory=list)
+    steps: list[str] = Field(default_factory=list)
+    expected_result: str
+    priority: Literal["P0", "P1", "P2", "P3"]
+    case_type: Literal["正常", "异常", "边界", "回归"]
+    risk_points: list[str] = Field(default_factory=list)
+    requirement_seq: int
+    requirement_title: str
+
+
+class GenerateCasesResponse(BaseModel):
+    """POST /generate-cases 成功返回体。"""
+
+    version_id: int
+    model: str
+    prompt_version: int
+    cases: list[CaseDraft]
