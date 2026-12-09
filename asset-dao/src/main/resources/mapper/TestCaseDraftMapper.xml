@@ -33,10 +33,46 @@
         WHERE document_version_id = #{documentVersionId}
     </delete>
 
+    <update id="updateEditableFields">
+        UPDATE test_case_draft
+        SET title = #{title},
+            preconditions = #{preconditions},
+            steps = #{steps},
+            expected_result = #{expectedResult},
+            priority = #{priority},
+            case_type = #{caseType},
+            risk_points = #{riskPoints},
+            update_by = #{updateBy}
+        WHERE document_version_id = #{documentVersionId}
+          AND seq = #{seq}
+    </update>
+
     <select id="selectByVersionId" resultType="com.asset.dao.entity.TestCaseDraftEntity">
         SELECT <include refid="allColumns"/>
         FROM test_case_draft
         WHERE document_version_id = #{documentVersionId}
         ORDER BY seq
+    </select>
+
+    <!-- 分页查询与总数统计共用查询条件（规范允许 count 与分页共用）；LIMIT 固定在语句末尾 -->
+    <sql id="pageCondition">
+        WHERE document_version_id = #{documentVersionId}
+    </sql>
+
+    <select id="selectPageByVersionId" resultType="com.asset.dao.entity.TestCaseDraftEntity">
+        SELECT id, document_version_id, seq, title, preconditions, steps,
+               expected_result, priority, case_type, risk_points,
+               requirement_seq, requirement_title, requirement_quote, requirement_block_id,
+               create_by, create_time, update_by, update_time
+        FROM test_case_draft
+        <include refid="pageCondition"/>
+        ORDER BY seq
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countByVersionId" resultType="long">
+        SELECT COUNT(*)
+        FROM test_case_draft
+        <include refid="pageCondition"/>
     </select>
 </mapper>

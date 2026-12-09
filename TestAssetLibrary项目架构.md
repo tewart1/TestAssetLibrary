@@ -219,10 +219,72 @@ asset-dao
 
 ### 验证状态
 
-- Python 37 测全绿：新增生成管道 schema / 追溯 / 覆盖 / 重试测试
-- Java `mvn test` 全绿：新增测试规范版本创建、用例草稿事务替换、失败记录、复核拒绝
+- Python 57 测全绿：新增评审 Agent 循环 / 闸门 / 步数上限 / 协议纠错测试（mock LLM）
+- Java `mvn test` 全绿（113 测）：新增评审编排、审核门禁、草稿指纹、单条编辑测试
 
 <br />
+
+## 1.4 待审核与人工确认（2026-12-03 已实现）
+
+**形态：这一步内部两件事性质不同——「评估报告」是真 Agent，「展示与确认」是纯 Workflow。**
+「评一份用例集好不好」没有固定管道可写：查什么、查多深、先查哪条取决于数据本身，由模型自主规划；代码只提供工具与缰绳。人工确认（接受 / 驳回 / 门禁）是状态机 + 程序校验，引入自主性零收益。
+
+### Review Agent（asset-ai）
+
+```
+app/review_agent.py   Agent 循环：每轮输出 {"tool":...} 取证或 {"final_report":...} 交卷
+  工具（只读，内存上下文）：list_requirements / get_requirement /
+                        get_block_text（原文由 chunk 确定性重切，与提取侧同一契约）/
+                        find_cases / get_case
+  缰绳：MAX_TOOL_STEPS=15 工具步数、MAX_TURNS=25 总轮次、
+        报告闸门（schema / 引用存在性 / 证据子串 / 覆盖完整性 / 风险来源）
+  输出不合规以对话反馈退回模型自纠，耗尽即整体失败（ReviewError → 422）
+  单轮输出小（工具调用/增量结论），天然规避中转端点对长生成的掐流
+app/extractor.py      LlmClient.chat：通用多轮对话，流式聚合 + JSON 输出模式
+POST /review-cases    入参 version_id/file_type/text/requirements/cases（Python 无状态）
+```
+
+初始上下文只给需求与用例**摘要**，细节由模型经工具自取——与固定管道一次性全量输入的本质差异，也是 Agent 的体现点。
+
+报告主体：`overall`（PASS / PASS_WITH_CONCERNS / NEEDS_REWORK）、`coverage`（每需求一条）、`findings`（case_seq / requirement_seq 二选一 + issue_type + severity + 逐字 evidence_quote + 建议）、`uncertainty_risks`（只能来自 1.2 已有不确定性，模型只做关联）、`unchecked_items`（声明未取证项，不猜）。`prompt_version = 1` 冻结。
+
+闸门分工：证据子串（转义等价，复用 pipeline._quote_supported）只在 Python 侧；Java 复核引用存在性、枚举与覆盖完整性（ReviewReportServiceImpl.verify）。报告是参考性产物，核心幻觉风险是批评不存在的用例 / 漏评需求，Java 守最后一道门。
+
+### 人工确认（确定性 Workflow）
+
+```
+asset-biz
+  service/ReviewReportService   评估编排：门槛 → 读需求/草稿 → TOS 取原文（同 1.2 形态，含 NBSP 清洗）
+                                 → 调 Agent → 复核 → 落报告（只增不改，失败也落 FAILED）
+  service/ReviewService         审核页聚合视图 + 提交审核（门禁 + 审核记录）
+  hash/DraftFingerprintCalculator  草稿集 SHA-256 指纹（seq 升序 + 字段定序 + \u0001 分隔，硬契约）
+  service/TestCaseDraftService.updateDraft  单条草稿编辑（只更新可编辑字段，追溯快照锁定）
+
+asset-web
+  ReviewController    GET  /api/documents/versions/{id}/review（聚合视图）
+                       POST /{id}/review-report（触发评估，同步长超时）
+                       POST /{id}/review-submit（提交审核）
+  TestCaseController  PUT  /{id}/test-cases/{seq}（单条草稿编辑）
+
+asset-dao
+  test_case_review_report   评审报告执行记录，只增不改，携带 draft_fingerprint
+  test_case_review_record   人工审核记录，一次提交一条（第 5 步发布的数据来源）
+```
+
+### 关键约定
+
+- **报告-草稿指纹绑定**：草稿被编辑或重跑生成后指纹变化，旧报告即失效；提交审核被门禁拦下（`REVIEW_REPORT_OUTDATED`），必须重新评估。防的是用户基于针对旧草稿的报告做出发布决定
+- **提交门禁三条**：报告未过期；每条需求至少保留一条未驳回用例（全部驳回须重新生成）；每条用例 requirement_seq 指向存活需求（重跑提取后追溯断裂的草稿不得过审）
+- **报告 findings 不作硬门禁**：报告是参考，带着问题发布由人决定（PRD：人工确认）
+- **驳回必填意见**：整体 REJECTED 与单条驳回都要意见，落审核记录供追溯
+- **审核记录只增不改**：重复提交 = 追加新记录，最新一条即当前状态
+- **风险项直接消费 1.2 不确定性**：MISSING / AMBIGUOUS / CONFLICT 映射到受影响用例，模型只做关联与解读，不得自造风险
+
+### 验证状态
+
+- Python 57 测、Java 113 测全绿（Agent 循环 / 闸门 / 门禁 / 指纹 / 编辑，mock LLM）
+- **未验证**：真实 LLM 端到端评审（待启动 asset-ai 后触发）；前端审核页待联调（独立仓库）
+- 存量库需执行 `db/migrate-1.4-review.sql`（新库直接跑 schema.sql）
 
 ## 数据表结构
 

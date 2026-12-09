@@ -1,5 +1,6 @@
 package com.asset.web.controller;
 
+import com.asset.biz.common.BeanUtilX;
 import com.asset.biz.common.BizException;
 import com.asset.biz.common.ErrorCodes;
 import com.asset.biz.bo.UploadResultBO;
@@ -47,6 +48,7 @@ public class DocumentController {
                         .createTime(entity.getCreateTime())
                         .build())
                 .toList();
+
         return ServiceResult.ok(documents);
     }
 
@@ -58,26 +60,22 @@ public class DocumentController {
     }
 
     /**
-     * 上传入口（multipart）：checkQuery → Param → 十步编排 → VO。
+     * 上传入口（multipart）：check → Param → 十步编排 → VO。
      * 校验失败抛 BizException 由全局异常收口；文件读取 IOException 走未预期异常分支。
      */
     @PostMapping("/upload")
     public ServiceResult<UploadResultVO> upload(@RequestParam("file") MultipartFile file,
                                                 @ModelAttribute DocumentUploadQuery query) throws IOException {
-        String error = query.checkQuery();
-        if (error != null) {
-            throw new BizException(ErrorCodes.PARAM_INVALID, error);
-        }
+        // Controller 侧先校验入参，Service 会复核
+        query.check();
         if (file.isEmpty()) {
             throw new BizException(ErrorCodes.FILE_EMPTY, "上传文件为空");
         }
 
-        DocumentUploadParam param = new DocumentUploadParam();
-        param.setProjectId(query.getProjectId());
+        // 必要例外：intent 枚举转换与文件字段注入超出同名拷贝能力，仅差异字段手动 set
+        DocumentUploadParam param = BeanUtilX.map(query, DocumentUploadParam.class);
         param.setIntent(UploadIntent.valueOf(query.getIntent()));
-        param.setDocumentId(query.getDocumentId());
         param.setDocumentName(query.getDocumentName() == null ? null : query.getDocumentName().trim());
-        param.setSource(query.getSource());
         param.setOriginalFilename(file.getOriginalFilename());
         param.setContent(file.getBytes());
 

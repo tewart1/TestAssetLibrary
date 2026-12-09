@@ -3,11 +3,13 @@ package com.asset.biz.service;
 import com.asset.biz.ai.AiGenerateCasesClient;
 import com.asset.biz.ai.AiTestCaseDraft;
 import com.asset.biz.ai.AiTestCaseGenerationResult;
+import com.asset.biz.bo.TestCaseDraftPageBO;
 import com.asset.biz.bo.TestCaseGenerationResultBO;
 import com.asset.biz.bo.TestSkillBO;
 import com.asset.biz.bo.TestSkillBO.TestSkillContent;
 import com.asset.biz.common.BizException;
 import com.asset.biz.common.ErrorCodes;
+import com.asset.biz.common.PageQuery;
 import com.asset.biz.service.impl.TestCaseDraftServiceImpl;
 import com.asset.biz.user.CurrentUserProvider;
 import com.asset.dao.entity.DocumentEntity;
@@ -16,13 +18,12 @@ import com.asset.dao.entity.RequirementExtractionEntity;
 import com.asset.dao.entity.RequirementItemEntity;
 import com.asset.dao.entity.TestCaseDraftEntity;
 import com.asset.dao.entity.TestCaseGenerationEntity;
-import com.asset.dao.entity.TestSkillEntity;
 import com.asset.dao.mapper.DocumentVersionMapper;
 import com.asset.dao.mapper.RequirementExtractionMapper;
 import com.asset.dao.mapper.RequirementItemMapper;
 import com.asset.dao.mapper.TestCaseDraftMapper;
 import com.asset.dao.mapper.TestCaseGenerationMapper;
-import com.asset.dao.mapper.TestSkillMapper;
+import com.asset.dao.param.TestCaseDraftPageParam;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -62,7 +63,6 @@ class TestCaseDraftServiceTest {
     private RequirementItemMapper requirementItemMapper;
     private RequirementExtractionMapper requirementExtractionMapper;
     private TestSkillService testSkillService;
-    private TestSkillMapper testSkillMapper;
     private AiGenerateCasesClient aiClient;
     private TestCaseDraftMapper draftMapper;
     private TestCaseGenerationMapper generationMapper;
@@ -75,7 +75,6 @@ class TestCaseDraftServiceTest {
         requirementItemMapper = mock(RequirementItemMapper.class);
         requirementExtractionMapper = mock(RequirementExtractionMapper.class);
         testSkillService = mock(TestSkillService.class);
-        testSkillMapper = mock(TestSkillMapper.class);
         aiClient = mock(AiGenerateCasesClient.class);
         draftMapper = mock(TestCaseDraftMapper.class);
         generationMapper = mock(TestCaseGenerationMapper.class);
@@ -84,7 +83,7 @@ class TestCaseDraftServiceTest {
         when(documentService.getActiveOrThrow(DOCUMENT_ID)).thenReturn(new DocumentEntity());
         TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
         service = new TestCaseDraftServiceImpl(versionMapper, documentService, requirementItemMapper,
-                requirementExtractionMapper, testSkillService, testSkillMapper, aiClient,
+                requirementExtractionMapper, testSkillService, aiClient,
                 draftMapper, generationMapper, currentUser, tx);
     }
 
@@ -129,12 +128,7 @@ class TestCaseDraftServiceTest {
     }
 
     private void stubSkill() {
-        TestSkillBO skill = skill();
-        when(testSkillService.getActiveByIdOrThrow(TEST_SKILL_ID)).thenReturn(skill);
-        TestSkillEntity entity = new TestSkillEntity();
-        entity.setId(skill.getId());
-        entity.setVersionNo(skill.getVersionNo());
-        when(testSkillMapper.selectActiveById(skill.getId())).thenReturn(entity);
+        when(testSkillService.getActiveByIdOrThrow(TEST_SKILL_ID)).thenReturn(skill());
     }
 
     private AiTestCaseGenerationResult validAiResult() {
@@ -258,5 +252,141 @@ class TestCaseDraftServiceTest {
         TestCaseGenerationResultBO bo = service.getDrafts(VERSION_ID);
         assertNull(bo.getStatus());
         assertTrue(bo.getDrafts().isEmpty());
+    }
+
+    // ---------- 分页查询 ----------
+
+    @Test
+    @DisplayName("分页：对象参数传递 offset/pageSize，返回摘要 + 当前页")
+    void pageDraftsReturnsCurrentPage() {
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        TestCaseGenerationEntity record = new TestCaseGenerationEntity();
+        record.setStatus(TestCaseGenerationEntity.STATUS_SUCCESS);
+        record.setCaseCount(7);
+        record.setCreateTime(java.time.LocalDateTime.of(2026, 1, 1, 10, 0));
+        when(generationMapper.selectLatestByVersionId(VERSION_ID)).thenReturn(record);
+        when(draftMapper.countByVersionId(any(TestCaseDraftPageParam.class))).thenReturn(7L);
+        when(draftMapper.selectPageByVersionId(any(TestCaseDraftPageParam.class)))
+                .thenReturn(List.of(storedDraft()));
+
+        PageQuery page = new PageQuery();
+        page.setPageNum(3);
+        page.setPageSize(3);
+        TestCaseDraftPageBO bo = service.pageDrafts(VERSION_ID, page);
+
+        // 对象参数携带正确的分页信息（offset = (3-1)*3）
+        ArgumentCaptor<TestCaseDraftPageParam> param =
+                ArgumentCaptor.forClass(TestCaseDraftPageParam.class);
+        verify(draftMapper).selectPageByVersionId(param.capture());
+        assertEquals(VERSION_ID, param.getValue().getDocumentVersionId());
+        assertEquals(6, param.getValue().getOffset());
+        assertEquals(3, param.getValue().getPageSize());
+
+        assertEquals(VERSION_ID, bo.getVersionId());
+        assertEquals("SUCCESS", bo.getStatus());
+        assertEquals(7, bo.getCaseCount());
+        assertEquals(7L, bo.getPage().getTotal());
+        assertEquals(1, bo.getPage().getRecords().size());
+        assertEquals(1, bo.getPage().getRecords().get(0).getSeq());
+    }
+
+    @Test
+    @DisplayName("分页：pageNum 非法 → PARAM_INVALID，不触达草稿表")
+    void pageDraftsInvalidPageRejected() {
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        PageQuery page = new PageQuery();
+        page.setPageNum(0);
+        page.setPageSize(20);
+        BizException e = assertThrows(BizException.class,
+                () -> service.pageDrafts(VERSION_ID, page));
+        assertEquals(ErrorCodes.PARAM_INVALID, e.getCode());
+        verifyNoInteractions(draftMapper);
+    }
+
+    // ------------------------------------------------------------------
+    // 1.4 单条草稿编辑
+    // ------------------------------------------------------------------
+
+    private TestCaseDraftEntity storedDraft() {
+        TestCaseDraftEntity draft = new TestCaseDraftEntity();
+        draft.setDocumentVersionId(VERSION_ID);
+        draft.setSeq(1);
+        draft.setTitle("密码错误提示账号或密码错误");
+        draft.setPreconditions("[\"已打开登录页\"]");
+        draft.setSteps("[\"输入错误密码\"]");
+        draft.setExpectedResult("提示账号或密码错误");
+        draft.setPriority("P1");
+        draft.setCaseType("异常");
+        draft.setRiskPoints("[]");
+        draft.setRequirementSeq(1);
+        draft.setRequirementTitle("登录失败提示");
+        draft.setRequirementQuote("用户名或密码错误时提示「账号或密码错误」。");
+        draft.setRequirementBlockId("B1");
+        return draft;
+    }
+
+    private com.asset.biz.param.DraftUpdateParam updateParam() {
+        com.asset.biz.param.DraftUpdateParam param = new com.asset.biz.param.DraftUpdateParam();
+        param.setTitle("密码错误提示账号或密码错误（修订）");
+        param.setPreconditions(List.of("已打开登录页"));
+        param.setSteps(List.of("输入错误密码", "点击登录"));
+        param.setExpectedResult("提示「账号或密码错误」且错误码为 E1001");
+        param.setPriority("P1");
+        param.setCaseType("异常");
+        param.setRiskPoints(List.of("错误码未约定"));
+        return param;
+    }
+
+    @Test
+    @DisplayName("编辑：更新可编辑字段，需求追溯快照不动")
+    void updateDraftEditsFields() {
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        TestCaseDraftEntity draft = storedDraft();
+        when(draftMapper.selectByVersionId(VERSION_ID)).thenReturn(List.of(draft));
+
+        service.updateDraft(VERSION_ID, 1, updateParam());
+
+        org.mockito.ArgumentCaptor<TestCaseDraftEntity> captor =
+                org.mockito.ArgumentCaptor.forClass(TestCaseDraftEntity.class);
+        verify(draftMapper).updateEditableFields(captor.capture());
+        assertEquals("密码错误提示账号或密码错误（修订）", captor.getValue().getTitle());
+        assertEquals("提示「账号或密码错误」且错误码为 E1001", captor.getValue().getExpectedResult());
+        assertEquals(1, captor.getValue().getRequirementSeq());
+        assertEquals("用户名或密码错误时提示「账号或密码错误」。", captor.getValue().getRequirementQuote());
+    }
+
+    @Test
+    @DisplayName("编辑：用例不存在 → DRAFT_NOT_FOUND")
+    void updateDraftNotFound() {
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        when(draftMapper.selectByVersionId(VERSION_ID)).thenReturn(List.of(storedDraft()));
+
+        BizException e = assertThrows(BizException.class,
+                () -> service.updateDraft(VERSION_ID, 99, updateParam()));
+        assertEquals(ErrorCodes.DRAFT_NOT_FOUND, e.getCode());
+    }
+
+    @Test
+    @DisplayName("编辑：字段非法（无步骤）→ DRAFT_FIELD_INVALID")
+    void updateDraftInvalidFields() {
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        when(draftMapper.selectByVersionId(VERSION_ID)).thenReturn(List.of(storedDraft()));
+        com.asset.biz.param.DraftUpdateParam param = updateParam();
+        param.setSteps(List.of());
+
+        BizException e = assertThrows(BizException.class,
+                () -> service.updateDraft(VERSION_ID, 1, param));
+        assertEquals(ErrorCodes.DRAFT_FIELD_INVALID, e.getCode());
+        verify(draftMapper, never()).updateEditableFields(any(TestCaseDraftEntity.class));
+    }
+
+    @Test
+    @DisplayName("编辑：v≥2 明确拒绝")
+    void updateDraftVersionTwoRejected() {
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(2));
+
+        BizException e = assertThrows(BizException.class,
+                () -> service.updateDraft(VERSION_ID, 1, updateParam()));
+        assertEquals(ErrorCodes.CASE_GENERATION_VERSION_UNSUPPORTED, e.getCode());
     }
 }

@@ -1,10 +1,10 @@
 package com.asset.biz.service;
 
 import com.asset.biz.common.BizException;
+import com.asset.biz.service.DocumentService;
 import com.asset.biz.service.impl.ProjectServiceImpl;
 import com.asset.biz.user.CurrentUserProvider;
 import com.asset.dao.entity.ProjectEntity;
-import com.asset.dao.mapper.DocumentMapper;
 import com.asset.dao.mapper.ProjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -24,13 +24,13 @@ import static org.mockito.Mockito.when;
 class ProjectServiceImplTest {
 
     private ProjectMapper projectMapper;
-    private DocumentMapper documentMapper;
+    private DocumentService documentService;
     private ProjectServiceImpl service;
 
     @BeforeEach
     void setUp() {
         projectMapper = mock(ProjectMapper.class);
-        documentMapper = mock(DocumentMapper.class);
+        documentService = mock(DocumentService.class);
         CurrentUserProvider currentUser = new CurrentUserProvider() {
             @Override
             public Long getUserId() {
@@ -42,7 +42,7 @@ class ProjectServiceImplTest {
                 return "jason";
             }
         };
-        service = new ProjectServiceImpl(projectMapper, documentMapper, currentUser);
+        service = new ProjectServiceImpl(projectMapper, documentService, currentUser);
     }
 
     private ProjectEntity project(Long id) {
@@ -65,7 +65,7 @@ class ProjectServiceImplTest {
     @DisplayName("项目内有活文档 → PROJECT_NOT_EMPTY，不执行软删")
     void deleteProjectWithDocumentsRejected() {
         when(projectMapper.selectActiveById(100L)).thenReturn(project(100L));
-        when(documentMapper.countActiveByProjectId(100L)).thenReturn(2);
+        when(documentService.countActiveByProjectId(100L)).thenReturn(2);
         BizException e = assertThrows(BizException.class, () -> service.delete(100L));
         assertEquals("PROJECT_NOT_EMPTY", e.getCode());
         verify(projectMapper, never()).softDeleteById(any(), any());
@@ -75,7 +75,7 @@ class ProjectServiceImplTest {
     @DisplayName("空项目软删成功，记录操作人")
     void deleteEmptyProjectSoftDeletes() {
         when(projectMapper.selectActiveById(100L)).thenReturn(project(100L));
-        when(documentMapper.countActiveByProjectId(100L)).thenReturn(0);
+        when(documentService.countActiveByProjectId(100L)).thenReturn(0);
         service.delete(100L);
         verify(projectMapper).softDeleteById(100L, 1L);
     }

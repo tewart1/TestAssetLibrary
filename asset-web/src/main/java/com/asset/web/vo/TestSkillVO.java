@@ -1,5 +1,6 @@
 package com.asset.web.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Builder;
 import lombok.Data;
 
@@ -22,6 +23,7 @@ public class TestSkillVO {
 
     private Integer versionNo;
 
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private LocalDateTime createTime;
 
     /** 自定义提示词正文；空值表示使用系统默认提示词 */

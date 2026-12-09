@@ -66,6 +66,13 @@ public class DocumentServiceImpl implements DocumentService {
         return documentMapper.selectActiveByProjectId(projectId);
     }
 
+
+    /** 按项目统计活文档数，命中 idx_project_deleted */
+    @Override
+    public int countActiveByProjectId(Long projectId) {
+        return documentMapper.countActiveByProjectId(projectId);
+    }
+
     /** 软删除；不做级联，版本是不可变资产，随文档隐藏而非删除 */
     @Override
     public void delete(Long documentId) {

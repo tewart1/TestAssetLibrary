@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.asset.dao.mapper.TestCaseReviewReportMapper">
+
+    <sql id="allColumns">
+        id, document_version_id, status, draft_fingerprint, overall, report_json,
+        model, prompt_version, tool_step_count, finding_count, high_finding_count,
+        error_message, duration_ms, create_by, create_time
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO test_case_review_report (document_version_id, status, draft_fingerprint,
+                                             overall, report_json, model, prompt_version,
+                                             tool_step_count, finding_count, high_finding_count,
+                                             error_message, duration_ms, create_by)
+        VALUES (#{documentVersionId}, #{status}, #{draftFingerprint},
+                #{overall}, #{reportJson}, #{model}, #{promptVersion},
+                #{toolStepCount}, #{findingCount}, #{highFindingCount},
+                #{errorMessage}, #{durationMs}, #{createBy})
+    </insert>
+
+    <select id="selectLatestByVersionId" resultType="com.asset.dao.entity.TestCaseReviewReportEntity">
+        SELECT <include refid="allColumns"/>
+        FROM test_case_review_report
+        WHERE document_version_id = #{documentVersionId}
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+</mapper>

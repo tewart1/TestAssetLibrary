@@ -6,10 +6,15 @@ import com.asset.biz.ai.AiExtractionResult;
 import com.asset.biz.ai.AiRequirement;
 import com.asset.biz.ai.AiUncertainty;
 import com.asset.biz.bo.ExtractionResultBO;
+import com.asset.biz.bo.PageBO;
 import com.asset.biz.bo.RequirementBO;
+import com.asset.biz.bo.RequirementPageBO;
 import com.asset.biz.bo.UncertaintyBO;
+import com.asset.biz.common.BeanUtilX;
 import com.asset.biz.common.BizException;
 import com.asset.biz.common.ErrorCodes;
+import com.asset.biz.common.PageQuery;
+import com.asset.biz.common.StreamX;
 import com.asset.biz.parser.DocumentParser;
 import com.asset.biz.service.DocumentService;
 import com.asset.biz.service.RequirementExtractionService;
@@ -21,6 +26,7 @@ import com.asset.dao.entity.RequirementItemEntity;
 import com.asset.dao.mapper.DocumentVersionMapper;
 import com.asset.dao.mapper.RequirementExtractionMapper;
 import com.asset.dao.mapper.RequirementItemMapper;
+import com.asset.dao.param.RequirementPageParam;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -176,10 +182,43 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
         if (version == null) {
             throw new BizException(ErrorCodes.VERSION_NOT_FOUND, "文档版本不存在：" + versionId);
         }
-        List<RequirementBO> requirements = itemMapper.selectByVersionId(versionId).stream()
+        List<RequirementBO> requirements = StreamX.of(itemMapper.selectByVersionId(versionId))
                 .map(this::entityToBO)
                 .toList();
         return toBO(versionId, extractionMapper.selectLatestByVersionId(versionId), requirements);
+    }
+
+    @Override
+    public RequirementPageBO pageRequirements(Long versionId, PageQuery page) {
+        // Service 复核分页参数，不完全依赖上层校验
+        page.check();
+        DocumentVersionEntity version = versionMapper.selectById(versionId);
+        if (version == null) {
+            log.info("分页查询需求条目：版本不存在 versionId={} pageNum={} pageSize={}",
+                    versionId, page.getPageNum(), page.getPageSize());
+            throw new BizException(ErrorCodes.VERSION_NOT_FOUND, "文档版本不存在：" + versionId);
+        }
+
+        RequirementPageParam param = new RequirementPageParam();
+        param.setDocumentVersionId(versionId);
+        param.setOffset(page.offset());
+        param.setPageSize(page.getPageSize());
+
+        long total = itemMapper.countByVersionId(param);
+        if (total == 0) {
+            log.info("分页查询需求条目：无数据 versionId={}（尚未提取或提取结果为空）", versionId);
+        }
+        List<RequirementBO> records = StreamX.of(itemMapper.selectPageByVersionId(param))
+                .map(this::entityToBO)
+                .toList();
+
+        PageBO<RequirementBO> pageBO = PageBO.<RequirementBO>builder()
+                .total(total)
+                .pageNum(page.getPageNum())
+                .pageSize(page.getPageSize())
+                .records(records)
+                .build();
+        return toPageBO(versionId, extractionMapper.selectLatestByVersionId(versionId), pageBO);
     }
 
     /**
@@ -296,21 +335,30 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
                 .build();
     }
 
+    /** Entity → BO：JSON 列反序列化回列表字段，供 web 层转 VO 展示 */
     private ExtractionResultBO toBO(Long versionId, RequirementExtractionEntity record, List<RequirementBO> requirements) {
-        ExtractionResultBO.ExtractionResultBOBuilder builder = ExtractionResultBO.builder()
-                .versionId(versionId)
-                .requirements(requirements);
-        if (record != null) {
-            builder.status(record.getStatus())
-                    .model(record.getModel())
-                    .promptVersion(record.getPromptVersion())
-                    .blockCount(record.getBlockCount())
-                    .requirementCount(record.getRequirementCount())
-                    .errorMessage(record.getErrorMessage())
-                    .durationMs(record.getDurationMs())
-                    .extractionTime(record.getCreateTime());
+        ExtractionResultBO bo = BeanUtilX.map(record, ExtractionResultBO.class);
+        if (bo == null) {
+            bo = new ExtractionResultBO();
         }
-        return builder.build();
+        bo.setVersionId(versionId);
+        bo.setRequirements(requirements);
+        // 同名拷贝覆盖不到的字段：create_time → extractionTime
+        bo.setExtractionTime(record == null ? null : record.getCreateTime());
+        return bo;
+    }
+
+    /** 分页版 Entity → BO：执行记录摘要同名拷贝 + 差异字段手动补 */
+    private RequirementPageBO toPageBO(Long versionId, RequirementExtractionEntity record, PageBO<RequirementBO> page) {
+        RequirementPageBO bo = BeanUtilX.map(record, RequirementPageBO.class);
+        if (bo == null) {
+            bo = new RequirementPageBO();
+        }
+        bo.setVersionId(versionId);
+        bo.setPage(page);
+        // 同名拷贝覆盖不到的字段：create_time → extractionTime
+        bo.setExtractionTime(record == null ? null : record.getCreateTime());
+        return bo;
     }
 
     /** 失败记录落库自身失败时只记日志，不掩盖原始异常 */

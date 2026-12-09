@@ -1,21 +1,24 @@
 package com.asset.web.controller;
 
-import com.asset.biz.bo.TestCaseDraftBO;
-import com.asset.biz.bo.TestCaseGenerationResultBO;
+import com.asset.biz.common.BeanUtilX;
+import com.asset.biz.common.PageQuery;
+import com.asset.biz.param.DraftUpdateParam;
 import com.asset.biz.service.TestCaseDraftService;
 import com.asset.web.common.ServiceResult;
+import com.asset.web.converter.TestCaseConverter;
+import com.asset.web.query.TestCaseDraftUpdateQuery;
 import com.asset.web.query.TestCaseGenerateQuery;
 import com.asset.web.vo.TestCaseDraftVO;
 import com.asset.web.vo.TestCaseGenerationVO;
+import com.asset.web.vo.TestCasePageVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 /**
  * 1.3 测试用例草稿生成入口。生成同步长请求，与查询接口分离。
@@ -27,60 +30,38 @@ public class TestCaseController {
 
     private final TestCaseDraftService draftService;
 
-    /** 手动同步生成测试用例草稿，失败由全局异常处理统一返回 */
+    /** 手动同步生成测试用例草稿，失败由全局异常处理统一返回；返回全量结果供生成完成页展示 */
     @PostMapping("/{versionId}/test-cases/generate")
-    public ServiceResult<TestCaseGenerationVO> generate(@PathVariable Long versionId,
-                                                        @RequestBody TestCaseGenerateQuery query) {
-        if (query == null || query.getTestSkillId() == null) {
-            throw new com.asset.biz.common.BizException(
-                    com.asset.biz.common.ErrorCodes.PARAM_INVALID, "testSkillId 不能为空");
+    public ServiceResult<TestCaseGenerationVO> generate(@PathVariable Long versionId,@RequestBody TestCaseGenerateQuery query) {
+        // Controller 侧先校验入参，Service 会复核
+        if (query != null) {
+            query.check();
         }
-        return ServiceResult.ok(toVO(draftService.generate(versionId, query.getTestSkillId())));
+        return ServiceResult.ok(TestCaseConverter.toGenerationVO(draftService.generate(versionId, query.getTestSkillId())));
     }
 
-    /** 查询当前生效测试用例草稿与最近一次生成摘要 */
+    /**
+     * 分页查询当前生效测试用例草稿 + 最近一次生成摘要。
+     * 分页参数继承分页基类 PageQuery，由查询串绑定；不合法由全局异常收口返回。
+     */
     @GetMapping("/{versionId}/test-cases")
-    public ServiceResult<TestCaseGenerationVO> drafts(@PathVariable Long versionId) {
-        return ServiceResult.ok(toVO(draftService.getDrafts(versionId)));
+    public ServiceResult<TestCasePageVO> drafts(@PathVariable Long versionId, PageQuery page) {
+        // Controller 侧先校验分页参数，Service 会复核
+        page.check();
+        return ServiceResult.ok(TestCaseConverter.toPageVO(draftService.pageDrafts(versionId, page)));
     }
 
-    /** 生成结果 BO → VO，包含最近执行摘要与草稿列表 */
-    private TestCaseGenerationVO toVO(TestCaseGenerationResultBO bo) {
-        List<TestCaseDraftVO> drafts = bo.getDrafts().stream()
-                .map(this::toVO)
-                .toList();
-        return TestCaseGenerationVO.builder()
-                .versionId(bo.getVersionId())
-                .status(bo.getStatus())
-                .testSkillId(bo.getTestSkillId())
-                .testSkillVersion(bo.getTestSkillVersion())
-                .model(bo.getModel())
-                .promptVersion(bo.getPromptVersion())
-                .caseCount(bo.getCaseCount())
-                .errorMessage(bo.getErrorMessage())
-                .durationMs(bo.getDurationMs())
-                .generationTime(bo.getGenerationTime())
-                .drafts(drafts)
-                .build();
-    }
-
-    /** 草稿 BO → VO */
-    private TestCaseDraftVO toVO(TestCaseDraftBO bo) {
-        return TestCaseDraftVO.builder()
-                .seq(bo.getSeq())
-                .title(bo.getTitle())
-                .preconditions(bo.getPreconditions())
-                .steps(bo.getSteps())
-                .expectedResult(bo.getExpectedResult())
-                .priority(bo.getPriority())
-                .caseType(bo.getCaseType())
-                .riskPoints(bo.getRiskPoints())
-                .requirementSeq(bo.getRequirementSeq())
-                .requirementTitle(bo.getRequirementTitle())
-                .requirementQuote(bo.getRequirementQuote())
-                .requirementBlockId(bo.getRequirementBlockId())
-                .createTime(bo.getCreateTime())
-                .updateTime(bo.getUpdateTime())
-                .build();
+    /** 人工审核阶段单条草稿编辑；编辑后草稿集指纹变化，当前评审报告即失效 */
+    @PutMapping("/{versionId}/test-cases/{seq}")
+    public ServiceResult<TestCaseDraftVO> updateDraft(@PathVariable Long versionId,
+                                                      @PathVariable Integer seq,
+                                                      @RequestBody TestCaseDraftUpdateQuery query) {
+        // Controller 侧先校验入参，Service 会复核
+        if (query != null) {
+            query.check();
+        }
+        // 同名字段完整对应，直接整体拷贝
+        DraftUpdateParam param = BeanUtilX.map(query, DraftUpdateParam.class);
+        return ServiceResult.ok(TestCaseConverter.toDraftVO(draftService.updateDraft(versionId, seq, param)));
     }
 }

@@ -32,4 +32,25 @@
         WHERE document_version_id = #{documentVersionId}
         ORDER BY seq
     </select>
+
+    <!-- 分页查询与总数统计共用查询条件（规范允许 count 与分页共用）；LIMIT 固定在语句末尾 -->
+    <sql id="pageCondition">
+        WHERE document_version_id = #{documentVersionId}
+    </sql>
+
+    <select id="selectPageByVersionId" resultType="com.asset.dao.entity.RequirementItemEntity">
+        SELECT id, document_version_id, seq, title, block_id, heading_path,
+               line_start, line_end, source_quote, business_rules,
+               uncertainties, create_by, create_time
+        FROM requirement_item
+        <include refid="pageCondition"/>
+        ORDER BY seq
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countByVersionId" resultType="long">
+        SELECT COUNT(*)
+        FROM requirement_item
+        <include refid="pageCondition"/>
+    </select>
 </mapper>

@@ -6,8 +6,10 @@ import com.asset.biz.ai.AiExtractionResult;
 import com.asset.biz.ai.AiRequirement;
 import com.asset.biz.ai.AiUncertainty;
 import com.asset.biz.bo.ExtractionResultBO;
+import com.asset.biz.bo.RequirementPageBO;
 import com.asset.biz.common.BizException;
 import com.asset.biz.common.ErrorCodes;
+import com.asset.biz.common.PageQuery;
 import com.asset.biz.parser.MdParser;
 import com.asset.biz.service.impl.RequirementExtractionServiceImpl;
 import com.asset.biz.tos.TosUtil;
@@ -19,6 +21,7 @@ import com.asset.dao.entity.RequirementItemEntity;
 import com.asset.dao.mapper.DocumentVersionMapper;
 import com.asset.dao.mapper.RequirementExtractionMapper;
 import com.asset.dao.mapper.RequirementItemMapper;
+import com.asset.dao.param.RequirementPageParam;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -358,5 +361,67 @@ class RequirementExtractionServiceTest {
         assertEquals(List.of("登录"), bo.getRequirements().get(0).getHeadingPath());
         assertEquals(List.of(QUOTE), bo.getRequirements().get(0).getBusinessRules());
         assertEquals("MISSING", bo.getRequirements().get(0).getUncertainties().get(0).getType());
+    }
+
+    // ---------- 分页查询 ----------
+
+    @Test
+    @DisplayName("分页：对象参数传递 offset/pageSize，返回摘要 + 当前页")
+    void pageRequirementsReturnsCurrentPage() {
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        RequirementExtractionEntity record = new RequirementExtractionEntity();
+        record.setStatus("SUCCESS");
+        record.setCreateTime(java.time.LocalDateTime.of(2026, 1, 1, 10, 0));
+        when(extractionMapper.selectLatestByVersionId(VERSION_ID)).thenReturn(record);
+        when(itemMapper.countByVersionId(any(RequirementPageParam.class))).thenReturn(5L);
+        RequirementItemEntity first = new RequirementItemEntity();
+        first.setSeq(3);
+        first.setTitle("登录失败提示");
+        first.setHeadingPath("[\"登录\"]");
+        first.setBusinessRules("[]");
+        first.setUncertainties("[]");
+        when(itemMapper.selectPageByVersionId(any(RequirementPageParam.class))).thenReturn(List.of(first));
+
+        PageQuery page = new PageQuery();
+        page.setPageNum(2);
+        page.setPageSize(2);
+        RequirementPageBO bo = service.pageRequirements(VERSION_ID, page);
+
+        // 对象参数携带正确的分页信息（offset = (2-1)*2）
+        ArgumentCaptor<RequirementPageParam> param =
+                ArgumentCaptor.forClass(RequirementPageParam.class);
+        verify(itemMapper).selectPageByVersionId(param.capture());
+        assertEquals(VERSION_ID, param.getValue().getDocumentVersionId());
+        assertEquals(2, param.getValue().getOffset());
+        assertEquals(2, param.getValue().getPageSize());
+
+        assertEquals(VERSION_ID, bo.getVersionId());
+        assertEquals("SUCCESS", bo.getStatus());
+        assertEquals(5L, bo.getPage().getTotal());
+        assertEquals(1, bo.getPage().getRecords().size());
+        assertEquals(3, bo.getPage().getRecords().get(0).getSeq());
+    }
+
+    @Test
+    @DisplayName("分页：pageSize 超上限 → PARAM_INVALID")
+    void pageRequirementsInvalidPageSizeRejected() {
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(version(1));
+        PageQuery page = new PageQuery();
+        page.setPageNum(1);
+        page.setPageSize(101);
+        BizException e = assertThrows(BizException.class,
+                () -> service.pageRequirements(VERSION_ID, page));
+        assertEquals(ErrorCodes.PARAM_INVALID, e.getCode());
+        verifyNoInteractions(itemMapper);
+    }
+
+    @Test
+    @DisplayName("分页：版本不存在 → VERSION_NOT_FOUND")
+    void pageRequirementsVersionNotFound() {
+        when(versionMapper.selectById(VERSION_ID)).thenReturn(null);
+        BizException e = assertThrows(BizException.class,
+                () -> service.pageRequirements(VERSION_ID, new PageQuery()));
+        assertEquals(ErrorCodes.VERSION_NOT_FOUND, e.getCode());
+        verifyNoInteractions(itemMapper);
     }
 }

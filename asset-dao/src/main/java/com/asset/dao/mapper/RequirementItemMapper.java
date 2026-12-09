@@ -1,6 +1,7 @@
 package com.asset.dao.mapper;
 
 import com.asset.dao.entity.RequirementItemEntity;
+import com.asset.dao.param.RequirementPageParam;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -21,4 +22,10 @@ public interface RequirementItemMapper {
 
     /** 按版本查询，seq 升序 */
     List<RequirementItemEntity> selectByVersionId(@Param("documentVersionId") Long documentVersionId);
+
+    /** 分页查询当前页需求条目，seq 升序；分页参数对象统一传递 */
+    List<RequirementItemEntity> selectPageByVersionId(RequirementPageParam param);
+
+    /** 分页总数统计；与分页查询共用同一查询条件 */
+    long countByVersionId(RequirementPageParam param);
 }

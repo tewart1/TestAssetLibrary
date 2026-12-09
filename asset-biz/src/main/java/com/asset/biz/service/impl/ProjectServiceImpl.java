@@ -2,11 +2,11 @@ package com.asset.biz.service.impl;
 
 import com.asset.biz.common.BizException;
 import com.asset.biz.common.ErrorCodes;
+import com.asset.biz.service.DocumentService;
 import com.asset.biz.service.ProjectService;
 import com.asset.biz.user.CurrentUserProvider;
 import com.asset.dao.entity.ProjectEntity;
 import com.asset.dao.mapper.ProjectMapper;
-import com.asset.dao.mapper.DocumentMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -20,7 +20,7 @@ import java.util.List;
 public class ProjectServiceImpl implements ProjectService {
 
     private final ProjectMapper projectMapper;
-    private final DocumentMapper documentMapper;
+    private final DocumentService documentService;
     private final CurrentUserProvider currentUser;
 
 
@@ -60,7 +60,7 @@ public class ProjectServiceImpl implements ProjectService {
     @Override
     public void delete(Long projectId) {
         getActiveOrThrow(projectId);
-        if (documentMapper.countActiveByProjectId(projectId) > 0) {
+        if (documentService.countActiveByProjectId(projectId) > 0) {
             throw new BizException(ErrorCodes.PROJECT_NOT_EMPTY, "项目内仍有文档，请先删除文档后再删除项目");
         }
         projectMapper.softDeleteById(projectId, currentUser.getUserId());

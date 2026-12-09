@@ -1,6 +1,8 @@
 package com.asset.biz.service;
 
 import com.asset.biz.bo.ExtractionResultBO;
+import com.asset.biz.bo.RequirementPageBO;
+import com.asset.biz.common.PageQuery;
 
 /**
  * PRD 1.2 结构化需求编排契约。
@@ -21,6 +23,15 @@ public interface RequirementExtractionService {
      */
     ExtractionResultBO extract(Long versionId);
 
-    /** 查询当前生效需求条目 + 最近一次执行摘要；从未提取时 status 为 null */
+    /** 查询当前生效全量需求条目 + 最近一次执行摘要；从未提取时 status 为 null（供内部编排复用） */
     ExtractionResultBO getRequirements(Long versionId);
+
+    /**
+     * 分页查询需求条目 + 最近一次执行摘要（列表页接口）。
+     *
+     * @param versionId 文档版本 id
+     * @param page      分页参数（继承分页基类）
+     * @return 摘要 + 当前页需求条目
+     */
+    RequirementPageBO pageRequirements(Long versionId, PageQuery page);
 }

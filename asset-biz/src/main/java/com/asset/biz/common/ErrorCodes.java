@@ -41,6 +41,16 @@ public final class ErrorCodes {
     public static final String CASE_GENERATION_FAILED = "CASE_GENERATION_FAILED";
     public static final String CASE_GENERATION_RESULT_INVALID = "CASE_GENERATION_RESULT_INVALID";
 
+    // 1.4 待审核与人工确认
+    public static final String REVIEW_REPORT_VERSION_UNSUPPORTED = "REVIEW_REPORT_VERSION_UNSUPPORTED";
+    public static final String CASE_DRAFT_NOT_GENERATED = "CASE_DRAFT_NOT_GENERATED";
+    public static final String REVIEW_REPORT_FAILED = "REVIEW_REPORT_FAILED";
+    public static final String REVIEW_REPORT_RESULT_INVALID = "REVIEW_REPORT_RESULT_INVALID";
+    public static final String REVIEW_REPORT_OUTDATED = "REVIEW_REPORT_OUTDATED";
+    public static final String REVIEW_SUBMIT_INVALID = "REVIEW_SUBMIT_INVALID";
+    public static final String DRAFT_NOT_FOUND = "DRAFT_NOT_FOUND";
+    public static final String DRAFT_FIELD_INVALID = "DRAFT_FIELD_INVALID";
+
     /** 常量类，禁实例化 */
     private ErrorCodes() {
     }

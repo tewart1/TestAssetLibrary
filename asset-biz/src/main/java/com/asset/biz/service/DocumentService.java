@@ -25,6 +25,9 @@ public interface DocumentService {
     /** 项目内活文档列表（最新创建在前）；项目不存在时返回空列表 */
     List<DocumentEntity> listByProject(Long projectId);
 
+    /** 统计项目内活文档数（deleted = 0）；供项目删除守卫等跨域调用方使用 */
+    int countActiveByProjectId(Long projectId);
+
     /** 软删除文档（deleted = 1）；版本与 TOS 原件保留。不存在或已删除抛 DOCUMENT_NOT_FOUND */
     void delete(Long documentId);
 

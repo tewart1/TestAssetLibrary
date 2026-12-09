@@ -1,7 +1,6 @@
 package com.asset.web.controller;
 
-import com.asset.biz.common.BizException;
-import com.asset.biz.common.ErrorCodes;
+import com.asset.biz.common.BeanUtilX;
 import com.asset.biz.service.ProjectService;
 import com.asset.dao.entity.ProjectEntity;
 import com.asset.web.common.ServiceResult;
@@ -31,13 +30,11 @@ public class ProjectController {
         this.projectService = projectService;
     }
 
-    /** 新建项目（流程第 1 步的"新建"分支），同名即拒绝 */
+    /** 新建项目（流程第 1 步的“新建”分支），同名即拒绝 */
     @PostMapping
     public ServiceResult<ProjectVO> create(@RequestBody ProjectCreateQuery query) {
-        String error = query.checkQuery();
-        if (error != null) {
-            throw new BizException(ErrorCodes.PARAM_INVALID, error);
-        }
+        // Controller 侧先校验入参，Service 会复核
+        query.check();
         ProjectEntity entity = projectService.create(query.getName().trim(), query.getDescription());
         return ServiceResult.ok(toVO(entity));
     }
@@ -55,13 +52,8 @@ public class ProjectController {
         return ServiceResult.ok(null);
     }
 
-    /** Entity → VO：仅暴露展示字段，owner / deleted 等内部字段不出接口 */
+    /** Entity → VO：同名拷贝，仅暴露展示字段，owner / deleted 等内部字段不出接口 */
     private ProjectVO toVO(ProjectEntity entity) {
-        return ProjectVO.builder()
-                .id(entity.getId())
-                .name(entity.getName())
-                .description(entity.getDescription())
-                .createTime(entity.getCreateTime())
-                .build();
+        return BeanUtilX.map(entity, ProjectVO.class);
     }
 }

@@ -12,11 +12,19 @@ from fastapi.responses import JSONResponse
 from .case_generator import CaseGenerationError, run_generate_cases
 from .extractor import LlmClient, LlmConfigError
 from .pipeline import ExtractionError, run_pipeline
-from .schema import ExtractRequest, ExtractResponse, GenerateCasesRequest, GenerateCasesResponse
+from .review_agent import ReviewError, run_review_cases
+from .schema import (
+    ExtractRequest,
+    ExtractResponse,
+    GenerateCasesRequest,
+    GenerateCasesResponse,
+    ReviewCasesRequest,
+    ReviewCasesResponse,
+)
 
 logging.basicConfig(level=logging.INFO)
 
-app = FastAPI(title="asset-ai", description="1.2 需求结构化提取服务")
+app = FastAPI(title="asset-ai", description="1.2 需求结构化提取 / 1.3 用例生成 / 1.4 评审 Agent 服务")
 
 
 def _load_dotenv_if_present(path):
@@ -67,4 +75,13 @@ def generate_cases(req: GenerateCasesRequest, llm: LlmClient = Depends(get_llm))
     try:
         return run_generate_cases(req, llm)
     except CaseGenerationError as e:
+        return JSONResponse(status_code=422, content={"message": str(e)})
+
+
+@app.post("/review-cases", response_model=ReviewCasesResponse)
+def review_cases(req: ReviewCasesRequest, llm: LlmClient = Depends(get_llm)):
+    """同步评审测试用例草稿（Agent 循环）；整体失败转 422（Java 落 FAILED 记录）。"""
+    try:
+        return run_review_cases(req, llm)
+    except ReviewError as e:
         return JSONResponse(status_code=422, content={"message": str(e)})

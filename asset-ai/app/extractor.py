@@ -118,3 +118,22 @@ class LlmClient:
             if event.choices and event.choices[0].delta and event.choices[0].delta.content:
                 parts.append(event.choices[0].delta.content)
         return "".join(parts)
+
+    def chat(self, system: str, messages: list[dict]) -> str:
+        """通用多轮对话（1.4 评审 Agent 循环用）：流式聚合，JSON 输出模式。
+
+        单轮输出小（工具调用或增量结论），生成时长远低于掐流阈值；
+        网络错误重试不在本层做，由调用方（review_agent）统一控制重试语义。
+        """
+        stream = self._client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "system", "content": system}, *messages],
+            response_format={"type": "json_object"},
+            temperature=0,
+            stream=True,
+        )
+        parts: list[str] = []
+        for event in stream:
+            if event.choices and event.choices[0].delta and event.choices[0].delta.content:
+                parts.append(event.choices[0].delta.content)
+        return "".join(parts)

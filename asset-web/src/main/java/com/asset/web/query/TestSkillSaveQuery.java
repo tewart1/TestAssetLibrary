@@ -1,5 +1,7 @@
 package com.asset.web.query;
 
+import com.asset.biz.common.BizException;
+import com.asset.biz.common.ErrorCodes;
 import lombok.Data;
 
 /**
@@ -8,23 +10,27 @@ import lombok.Data;
 @Data
 public class TestSkillSaveQuery {
 
+    /** 测试规范名称 */
     private String name;
 
+    /** 测试规范说明 */
     private String description;
 
+    /** 自定义提示词；留空表示使用系统默认 */
     private String prompt;
 
-    /** 校验名称 / 说明的非空与长度上限；返回错误串，null 表示通过 */
-    public String checkQuery() {
+    /**
+     * 入参校验：不合法直接抛 PARAM_INVALID，由全局异常收口返回失败信息。
+     */
+    public void check() {
         if (name == null || name.isBlank()) {
-            return "测试规范名称不能为空";
+            throw new BizException(ErrorCodes.PARAM_INVALID, "测试规范名称不能为空");
         }
         if (name.length() > 128) {
-            return "测试规范名称不能超过 128 字符";
+            throw new BizException(ErrorCodes.PARAM_INVALID, "测试规范名称不能超过 128 字符");
         }
         if (description != null && description.length() > 512) {
-            return "测试规范说明不能超过 512 字符";
+            throw new BizException(ErrorCodes.PARAM_INVALID, "测试规范说明不能超过 512 字符");
         }
-        return null;
     }
 }

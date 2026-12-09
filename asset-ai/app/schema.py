@@ -130,3 +130,91 @@ class GenerateCasesResponse(BaseModel):
     model: str
     prompt_version: int
     cases: list[CaseDraft]
+
+
+class ReviewRequirement(BaseModel):
+    """评审输入：Java 已落库需求条目的最小契约（定位等额外字段会被忽略）。"""
+
+    seq: int
+    title: str
+    block_id: str
+    source_quote: str
+    business_rules: list[str] = Field(default_factory=list)
+    uncertainties: list[Uncertainty] = Field(default_factory=list)
+
+
+class ReviewCase(BaseModel):
+    """评审输入：Java 已落库用例草稿的最小契约（不含时间字段）。"""
+
+    seq: int
+    title: str
+    preconditions: list[str] = Field(default_factory=list)
+    steps: list[str] = Field(default_factory=list)
+    expected_result: str
+    priority: Literal["P0", "P1", "P2", "P3"]
+    case_type: Literal["正常", "异常", "边界", "回归"]
+    risk_points: list[str] = Field(default_factory=list)
+    requirement_seq: int
+    requirement_title: str
+
+
+class ReviewCasesRequest(BaseModel):
+    """POST /review-cases 入参：文本由 Java 从 TOS 取原件解析后传入，Python 无状态。"""
+
+    version_id: int
+    file_type: str
+    text: str
+    requirements: list[ReviewRequirement]
+    cases: list[ReviewCase]
+
+
+class ReviewFinding(BaseModel):
+    """评审问题项：必须指向真实用例或需求（二选一），证据必须是逐字子串。"""
+
+    requirement_seq: int | None = None
+    case_seq: int | None = None
+    issue_type: Literal[
+        "NO_TRACE", "STEP_NOT_EXECUTABLE", "EXPECTED_NOT_VERIFIABLE",
+        "DUPLICATED", "PRIORITY_SUSPECT", "RISK_MISSING", "COVERAGE_GAP",
+    ]
+    severity: Literal["HIGH", "MEDIUM", "LOW"]
+    evidence_quote: str
+    suggestion: str
+
+
+class ReviewCoverage(BaseModel):
+    """单需求覆盖情况：用例序号、类型分布与缺口说明。"""
+
+    requirement_seq: int
+    case_seqs: list[int] = Field(default_factory=list)
+    case_types: list[str] = Field(default_factory=list)
+    gap: str | None = None
+
+
+class ReviewUncertaintyRisk(BaseModel):
+    """风险项：只能来自需求条目已有的不确定性，模型只做关联与解读。"""
+
+    requirement_seq: int
+    type: UncertaintyType
+    quote: str
+    affected_case_seqs: list[int] = Field(default_factory=list)
+
+
+class ReviewReport(BaseModel):
+    """final_report 主体：结论 / 覆盖 / 问题 / 风险 / 未检查项。"""
+
+    overall: Literal["PASS", "PASS_WITH_CONCERNS", "NEEDS_REWORK"]
+    coverage: list[ReviewCoverage]
+    findings: list[ReviewFinding] = Field(default_factory=list)
+    uncertainty_risks: list[ReviewUncertaintyRisk] = Field(default_factory=list)
+    unchecked_items: list[str] = Field(default_factory=list)
+
+
+class ReviewCasesResponse(BaseModel):
+    """POST /review-cases 成功返回体；tool_step_count 为 Agent 观测值。"""
+
+    version_id: int
+    model: str
+    prompt_version: int
+    tool_step_count: int
+    report: ReviewReport

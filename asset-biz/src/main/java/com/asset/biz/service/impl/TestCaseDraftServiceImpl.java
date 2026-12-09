@@ -3,13 +3,19 @@ package com.asset.biz.service.impl;
 import com.asset.biz.ai.AiGenerateCasesClient;
 import com.asset.biz.ai.AiTestCaseDraft;
 import com.asset.biz.ai.AiTestCaseGenerationResult;
+import com.asset.biz.bo.PageBO;
 import com.asset.biz.bo.RequirementBO;
 import com.asset.biz.bo.TestCaseDraftBO;
+import com.asset.biz.bo.TestCaseDraftPageBO;
 import com.asset.biz.bo.TestCaseGenerationResultBO;
 import com.asset.biz.bo.TestSkillBO;
 import com.asset.biz.bo.UncertaintyBO;
+import com.asset.biz.common.BeanUtilX;
 import com.asset.biz.common.BizException;
 import com.asset.biz.common.ErrorCodes;
+import com.asset.biz.common.PageQuery;
+import com.asset.biz.common.StreamX;
+import com.asset.biz.param.DraftUpdateParam;
 import com.asset.biz.service.DocumentService;
 import com.asset.biz.service.TestCaseDraftService;
 import com.asset.biz.service.TestSkillService;
@@ -19,13 +25,12 @@ import com.asset.dao.entity.RequirementExtractionEntity;
 import com.asset.dao.entity.RequirementItemEntity;
 import com.asset.dao.entity.TestCaseDraftEntity;
 import com.asset.dao.entity.TestCaseGenerationEntity;
-import com.asset.dao.entity.TestSkillEntity;
 import com.asset.dao.mapper.DocumentVersionMapper;
 import com.asset.dao.mapper.RequirementExtractionMapper;
 import com.asset.dao.mapper.RequirementItemMapper;
 import com.asset.dao.mapper.TestCaseDraftMapper;
 import com.asset.dao.mapper.TestCaseGenerationMapper;
-import com.asset.dao.mapper.TestSkillMapper;
+import com.asset.dao.param.TestCaseDraftPageParam;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -60,7 +65,6 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
     private final RequirementItemMapper requirementItemMapper;
     private final RequirementExtractionMapper requirementExtractionMapper;
     private final TestSkillService testSkillService;
-    private final TestSkillMapper testSkillMapper;
     private final AiGenerateCasesClient aiGenerateCasesClient;
     private final TestCaseDraftMapper draftMapper;
     private final TestCaseGenerationMapper generationMapper;
@@ -69,16 +73,25 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
 
     @Override
     public TestCaseGenerationResultBO generate(Long versionId, Long testSkillId) {
+
         long start = System.currentTimeMillis();
+        // 验证并加载需求
         List<RequirementBO> requirements = validateAndLoadRequirements(versionId);
+        // 验证并加载测试技能（含已解析的提示词内容；不存在或未启用由 TestSkillService 统一抛错）
         TestSkillBO skill = testSkillService.getActiveByIdOrThrow(testSkillId);
-        TestSkillEntity skillEntity = testSkillMapper.selectActiveById(skill.getId());
+
+        if (skill == null) {
+            throw new BizException(ErrorCodes.TEST_SKILL_NOT_FOUND, "测试规范不存在或未启用：" + testSkillId);
+        }
         try {
+            // 调用ai服务
             AiTestCaseGenerationResult aiResult = aiGenerateCasesClient.generate(versionId, requirements, skill);
+            //对ai服务返回结果进行校验
             verify(aiResult, requirements);
+            //将ai服务返回结果转换为TestCaseDraftEntity
             List<TestCaseDraftEntity> drafts = toEntities(aiResult, requirements, versionId);
-            TestCaseGenerationEntity record = successRecord(
-                    versionId, skill, aiResult, drafts.size(), start);
+            //将草稿保存到数据库
+            TestCaseGenerationEntity record = successRecord(versionId, skill, aiResult, drafts.size(), start);
             transactionTemplate.executeWithoutResult(tx -> {
                 draftMapper.deleteByVersionId(versionId);
                 if (!drafts.isEmpty()) {
@@ -86,11 +99,10 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
                 }
                 generationMapper.insert(record);
             });
-            log.info("用例草稿生成成功 versionId={} cases={} durationMs={}",
-                    versionId, record.getCaseCount(), record.getDurationMs());
+            log.info("用例草稿生成成功 versionId={} cases={} durationMs={}",versionId, record.getCaseCount(), record.getDurationMs());
             return toBO(versionId, record, entityDraftBOs(drafts));
         } catch (RuntimeException e) {
-            recordFailure(versionId, skillEntity, e.getMessage(), System.currentTimeMillis() - start);
+            recordFailure(versionId, skill, e.getMessage(), System.currentTimeMillis() - start);
             throw e;
         }
     }
@@ -101,10 +113,99 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         if (version == null) {
             throw new BizException(ErrorCodes.VERSION_NOT_FOUND, "文档版本不存在：" + versionId);
         }
-        List<TestCaseDraftBO> drafts = draftMapper.selectByVersionId(versionId).stream()
+        List<TestCaseDraftBO> drafts = StreamX.of(draftMapper.selectByVersionId(versionId))
                 .map(this::entityToBO)
                 .toList();
         return toBO(versionId, generationMapper.selectLatestByVersionId(versionId), drafts);
+    }
+
+    @Override
+    public TestCaseDraftPageBO pageDrafts(Long versionId, PageQuery page) {
+        // Service 复核分页参数，不完全依赖上层校验
+        page.check();
+        DocumentVersionEntity version = versionMapper.selectById(versionId);
+        if (version == null) {
+            log.info("分页查询草稿：版本不存在 versionId={} pageNum={} pageSize={}",
+                    versionId, page.getPageNum(), page.getPageSize());
+            throw new BizException(ErrorCodes.VERSION_NOT_FOUND, "文档版本不存在：" + versionId);
+        }
+
+        TestCaseDraftPageParam param = new TestCaseDraftPageParam();
+        param.setDocumentVersionId(versionId);
+        param.setOffset(page.offset());
+        param.setPageSize(page.getPageSize());
+
+        long total = draftMapper.countByVersionId(param);
+        if (total == 0) {
+            log.info("分页查询草稿：无数据 versionId={}（尚未生成）", versionId);
+        }
+        List<TestCaseDraftBO> records = StreamX.of(draftMapper.selectPageByVersionId(param))
+                .map(this::entityToBO)
+                .toList();
+
+        PageBO<TestCaseDraftBO> pageBO = PageBO.<TestCaseDraftBO>builder()
+                .total(total)
+                .pageNum(page.getPageNum())
+                .pageSize(page.getPageSize())
+                .records(records)
+                .build();
+        return toPageBO(versionId, generationMapper.selectLatestByVersionId(versionId), pageBO);
+    }
+
+    @Override
+    public TestCaseDraftBO updateDraft(Long versionId, Integer seq, DraftUpdateParam param) {
+        if (seq == null) {
+            throw new BizException(ErrorCodes.PARAM_INVALID, "用例 seq 不能为空");
+        }
+        DocumentVersionEntity version = versionMapper.selectById(versionId);
+        if (version == null) {
+            throw new BizException(ErrorCodes.VERSION_NOT_FOUND, "文档版本不存在：" + versionId);
+        }
+        if (version.getVersionNo() != 1) {
+            throw new BizException(ErrorCodes.CASE_GENERATION_VERSION_UNSUPPORTED,
+                    "v" + version.getVersionNo() + " 属需求变更维护流程，尚未实现；当前仅支持 v1 编辑草稿");
+        }
+        documentService.getActiveOrThrow(version.getDocumentId());
+        TestCaseDraftEntity existing = draftMapper.selectByVersionId(versionId).stream()
+                .filter(d -> seq.equals(d.getSeq()))
+                .findFirst()
+                .orElseThrow(() -> new BizException(ErrorCodes.DRAFT_NOT_FOUND,
+                        "用例草稿不存在：C" + seq));
+        validateDraftFields(param);
+
+        // 只更新可编辑字段；需求追溯快照（requirement_seq/quote/block_id）由生成时锁定，不可改
+        existing.setTitle(param.getTitle());
+        existing.setPreconditions(toJson(param.getPreconditions()));
+        existing.setSteps(toJson(param.getSteps()));
+        existing.setExpectedResult(param.getExpectedResult());
+        existing.setPriority(param.getPriority());
+        existing.setCaseType(param.getCaseType());
+        existing.setRiskPoints(toJson(param.getRiskPoints()));
+        existing.setUpdateBy(currentUser.getUserId());
+        draftMapper.updateEditableFields(existing);
+        return entityToBO(draftMapper.selectByVersionId(versionId).stream()
+                .filter(d -> seq.equals(d.getSeq()))
+                .findFirst()
+                .orElse(existing));
+    }
+
+    /** 编辑字段校验：与生成复核同一套规则（标题 / 步骤 / 预期结果 / 枚举） */
+    private void validateDraftFields(DraftUpdateParam param) {
+        if (param == null || param.getTitle() == null || param.getTitle().isBlank()) {
+            throw new BizException(ErrorCodes.DRAFT_FIELD_INVALID, "用例标题不能为空");
+        }
+        if (param.getSteps() == null || param.getSteps().isEmpty()) {
+            throw new BizException(ErrorCodes.DRAFT_FIELD_INVALID, "用例步骤不能为空");
+        }
+        if (param.getExpectedResult() == null || param.getExpectedResult().isBlank()) {
+            throw new BizException(ErrorCodes.DRAFT_FIELD_INVALID, "预期结果不能为空");
+        }
+        if (!PRIORITIES.contains(param.getPriority())) {
+            throw new BizException(ErrorCodes.DRAFT_FIELD_INVALID, "priority 非法：" + param.getPriority());
+        }
+        if (!CASE_TYPES.contains(param.getCaseType())) {
+            throw new BizException(ErrorCodes.DRAFT_FIELD_INVALID, "case_type 非法：" + param.getCaseType());
+        }
     }
 
     /** 前置校验并加载当前版本成功提取的需求条目 */
@@ -117,7 +218,10 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
             throw new BizException(ErrorCodes.CASE_GENERATION_VERSION_UNSUPPORTED,
                     "v" + version.getVersionNo() + " 属需求变更维护流程，尚未实现；当前仅支持 v1 生成测试用例");
         }
+        // 文档可以软删除，但版本是不可变资产，不级联删除
+        // 文档版本存在 ≠ 文档还存在 做前置校验，如果抛异常就结束当前业务流程
         documentService.getActiveOrThrow(version.getDocumentId());
+
         RequirementExtractionEntity latest = requirementExtractionMapper.selectLatestByVersionId(versionId);
         if (!RequirementExtractionEntity.STATUS_SUCCESS.equals(latest == null ? null : latest.getStatus())) {
             throw new BizException(ErrorCodes.REQUIREMENT_NOT_EXTRACTED,
@@ -253,7 +357,7 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
     }
 
     /** 落失败执行记录；不触碰草稿表，保证上一版草稿保留 */
-    private void recordFailure(Long versionId, TestSkillEntity skill, String error, long durationMs) {
+    private void recordFailure(Long versionId, TestSkillBO skill, String error, long durationMs) {
         try {
             TestCaseGenerationEntity record = new TestCaseGenerationEntity();
             record.setDocumentVersionId(versionId);
@@ -305,6 +409,19 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
                 .generationTime(record == null ? null : record.getCreateTime())
                 .drafts(drafts)
                 .build();
+    }
+
+    /** Entity → BO：执行记录摘要同名拷贝 + 差异字段手动补；分页版 */
+    private TestCaseDraftPageBO toPageBO(Long versionId, TestCaseGenerationEntity record, PageBO<TestCaseDraftBO> page) {
+        TestCaseDraftPageBO bo = BeanUtilX.map(record, TestCaseDraftPageBO.class);
+        if (bo == null) {
+            bo = new TestCaseDraftPageBO();
+        }
+        bo.setVersionId(versionId);
+        bo.setPage(page);
+        // 同名拷贝覆盖不到的字段：create_time → generationTime
+        bo.setGenerationTime(record == null ? null : record.getCreateTime());
+        return bo;
     }
 
     /** 批量 Entity → BO */

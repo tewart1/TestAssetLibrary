@@ -1,7 +1,10 @@
 package com.asset.web.vo;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -12,6 +15,8 @@ import java.util.List;
  */
 @Data
 @Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class ExtractionResultVO {
 
     private Long versionId;
@@ -30,6 +35,7 @@ public class ExtractionResultVO {
 
     private Long durationMs;
 
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private LocalDateTime extractionTime;
 
     private List<RequirementVO> requirements;

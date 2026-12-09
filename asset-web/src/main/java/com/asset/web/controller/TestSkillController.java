@@ -1,8 +1,7 @@
 package com.asset.web.controller;
 
 import com.asset.biz.bo.TestSkillBO;
-import com.asset.biz.common.BizException;
-import com.asset.biz.common.ErrorCodes;
+import com.asset.biz.common.BeanUtilX;
 import com.asset.biz.param.TestSkillSaveParam;
 import com.asset.biz.service.TestSkillService;
 import com.asset.web.common.ServiceResult;
@@ -44,20 +43,16 @@ public class TestSkillController {
     /** 创建测试规范；名称重名即拒绝 */
     @PostMapping
     public ServiceResult<TestSkillVO> create(@RequestBody TestSkillSaveQuery query) {
-        String error = query.checkQuery();
-        if (error != null) {
-            throw new BizException(ErrorCodes.PARAM_INVALID, error);
-        }
+        // Controller 侧先校验入参，Service 会复核
+        query.check();
         return ServiceResult.ok(toVO(testSkillService.create(toParam(query))));
     }
 
     /** 编辑测试规范：产生新版本，旧版本行退出 latest */
     @PutMapping("/{id}")
     public ServiceResult<TestSkillVO> update(@PathVariable Long id, @RequestBody TestSkillSaveQuery query) {
-        String error = query.checkQuery();
-        if (error != null) {
-            throw new BizException(ErrorCodes.PARAM_INVALID, error);
-        }
+        // Controller 侧先校验入参，Service 会复核
+        query.check();
         return ServiceResult.ok(toVO(testSkillService.update(id, toParam(query))));
     }
 
@@ -68,13 +63,9 @@ public class TestSkillController {
         return ServiceResult.ok(null);
     }
 
-    /** Query → Param：web 层入参转业务层入参 */
+    /** Query → Param：同名字段完整对应，直接整体拷贝 */
     private TestSkillSaveParam toParam(TestSkillSaveQuery query) {
-        TestSkillSaveParam param = new TestSkillSaveParam();
-        param.setName(query.getName());
-        param.setDescription(query.getDescription());
-        param.setPrompt(query.getPrompt());
-        return param;
+        return BeanUtilX.map(query, TestSkillSaveParam.class);
     }
 
     /** BO → VO：prompt 一并返回供编辑回填，其余内部字段不出接口 */
