@@ -2,6 +2,7 @@ package com.asset.biz.service.impl;
 
 import com.asset.biz.bo.DocumentVersionBO;
 import com.asset.biz.bo.UploadResultBO;
+import com.asset.biz.common.BeanUtilX;
 import com.asset.biz.common.BizException;
 import com.asset.biz.common.ErrorCodes;
 import com.asset.biz.hash.HashCalculator;
@@ -19,8 +20,7 @@ import com.asset.dao.entity.DocumentEntity;
 import com.asset.dao.entity.DocumentVersionEntity;
 import com.asset.dao.entity.ProjectEntity;
 import com.asset.dao.mapper.DocumentVersionMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -30,13 +30,11 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 十步主流程编排实现。当前唯一实现；接口与实现分离沿用参考项目约定。
- * 流程级约定见 {@link DocumentVersionService} 接口注释。
+ * 文档版本服务实现：十步主流程编排。流程级约定见 {@link DocumentVersionService} 接口注释。
  */
+@Slf4j
 @Service
 public class DocumentVersionServiceImpl implements DocumentVersionService {
-
-    private static final Logger log = LoggerFactory.getLogger(DocumentVersionServiceImpl.class);
 
     private final ProjectService projectService;
     private final DocumentService documentService;
@@ -46,7 +44,17 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
     private final TosUtil tosUtil;
     private final CurrentUserProvider currentUser;
 
-    /** 构造注入；解析策略列表按 fileType 建索引，新增格式只需新增策略 Bean */
+    /**
+     * 构造注入；解析策略列表按 fileType 建索引，新增格式只需新增策略 Bean。
+     *
+     * @param projectService  项目服务
+     * @param documentService 文档服务
+     * @param versionMapper  版本持久层
+     * @param fileValidator  文件校验器
+     * @param parserList     文档解析策略列表
+     * @param tosUtil        TOS 工具
+     * @param currentUser    当前用户来源
+     */
     public DocumentVersionServiceImpl(ProjectService projectService,
                                       DocumentService documentService,
                                       DocumentVersionMapper versionMapper,
@@ -64,7 +72,12 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
         this.currentUser = currentUser;
     }
 
-    /** 十步编排；步骤编号与 PRD 1.1.1 一一对应，见行内注释 */
+    /**
+     * 上传主流程：十步编排；步骤编号与 PRD 1.1.1 一一对应，见行内注释。
+     *
+     * @param param 上传入参
+     * @return 上传结果（新建版本或判重命中）
+     */
     @Override
     public UploadResultBO upload(DocumentUploadParam param) {
         // 步骤 1：项目必须存在且未删除
@@ -91,6 +104,7 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
         if (document != null) {
             DocumentVersionEntity hit = versionMapper.selectByRawSha256(document.getId(), rawSha256);
             if (hit != null) {
+                log.info("上传判重命中：文件字节完全相同 documentId={} hitVersionNo={}", document.getId(), hit.getVersionNo());
                 return deduplicatedResult(hit, "IDENTICAL_FILE",
                         String.format("文件与 v%d 字节完全相同，未创建新版本", hit.getVersionNo()));
             }
@@ -106,6 +120,7 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
             DocumentVersionEntity hit =
                     versionMapper.selectByNormalizedSha256(document.getId(), normalizedSha256);
             if (hit != null) {
+                log.info("上传判重命中：文档内容相同 documentId={} hitVersionNo={}", document.getId(), hit.getVersionNo());
                 return deduplicatedResult(hit, "CONTENT_UNCHANGED",
                         String.format("文档内容与 v%d 相同，未创建新版本", hit.getVersionNo()));
             }
@@ -153,13 +168,15 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
             }
 
             // 步骤 10：返回 version_id。分流依据 versionNo：v1 → 1.2 首次生成 / v≥2 → 第二章变更维护（下游待实现）
-            return UploadResultBO.builder()
-                    .versionId(entity.getId())
-                    .documentId(document.getId())
-                    .versionNo(versionNo)
-                    .deduplicated(false)
-                    .message(String.format("已创建 v%d", versionNo))
-                    .build();
+            log.info("上传成功 documentId={} versionId={} versionNo={} fileType={}",
+                    document.getId(), entity.getId(), versionNo, fileType);
+            Long documentId = document.getId();
+            return BeanUtilX.map(entity, UploadResultBO::new, (s, t) -> {
+                t.setVersionId(s.getId());
+                t.setDocumentId(documentId);
+                t.setDeduplicated(false);
+                t.setMessage(String.format("已创建 v%d", versionNo));
+            });
         } catch (RuntimeException e) {
             if (createdDocumentId != null) {
                 log.warn("上传失败，补偿删除本次创建的空文档 documentId={}", createdDocumentId);
@@ -169,25 +186,25 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
         }
     }
 
-    /** 校验文档存在后查版本列表，Entity → BO 仅保留展示字段 */
+    /**
+     * 查询文档版本列表：校验文档存在后查版本列表，Entity → BO 仅保留展示字段。
+     *
+     * @param documentId 逻辑文档 id
+     * @return 版本列表
+     */
     @Override
     public List<DocumentVersionBO> listVersions(Long documentId) {
         documentService.getActiveOrThrow(documentId);
-        return versionMapper.selectByDocumentId(documentId).stream()
-                .map(entity -> DocumentVersionBO.builder()
-                        .versionId(entity.getId())
-                        .versionNo(entity.getVersionNo())
-                        .fileType(entity.getFileType())
-                        .fileSize(entity.getFileSize())
-                        .originalFilename(entity.getOriginalFilename())
-                        .source(entity.getSource())
-                        .createBy(entity.getCreateBy())
-                        .createTime(entity.getCreateTime())
-                        .build())
-                .collect(Collectors.toList());
+        return BeanUtilX.mapList(versionMapper.selectByDocumentId(documentId), DocumentVersionBO::new,
+                (s, t) -> t.setVersionId(s.getId()));
     }
 
-    /** 按文件类型取解析策略；类型已过白名单，取不到属装配错误 */
+    /**
+     * 按文件类型取解析策略；类型已过白名单，取不到属装配错误。
+     *
+     * @param fileType 文件类型
+     * @return 解析策略
+     */
     private DocumentParser parserFor(String fileType) {
         DocumentParser parser = parsers.get(fileType);
         if (parser == null) {
@@ -196,15 +213,21 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
         return parser;
     }
 
-    /** 组装判重命中返回：携带既有版本标识与命中原因，不产生任何写入 */
+    /**
+     * 组装判重命中返回：携带既有版本标识与命中原因，不产生任何写入。
+     *
+     * @param hit     判重命中的既有版本
+     * @param reason  判重原因
+     * @param message 结果说明
+     * @return 上传结果
+     */
     private UploadResultBO deduplicatedResult(DocumentVersionEntity hit, String reason, String message) {
-        return UploadResultBO.builder()
-                .versionId(hit.getId())
-                .documentId(hit.getDocumentId())
-                .versionNo(hit.getVersionNo())
-                .deduplicated(true)
-                .reason(reason)
-                .message(message)
-                .build();
+        UploadResultBO bo = BeanUtilX.map(hit, UploadResultBO::new, (s, t) -> {
+            t.setVersionId(s.getId());
+            t.setReason(reason);
+            t.setMessage(message);
+        });
+        bo.setDeduplicated(true);
+        return bo;
     }
 }

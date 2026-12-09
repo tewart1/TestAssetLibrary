@@ -2,8 +2,7 @@ package com.asset.web.common;
 
 import com.asset.biz.common.BizException;
 import com.asset.biz.common.ErrorCodes;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.validation.BindException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -16,10 +15,9 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
  * 全局异常收口（有意偏离参考项目的逐 Controller try-catch）。
  * 返回结构与正常路径一致，对前端完全兼容。
  */
+@Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
-
-    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /** 可预期的业务失败：透传错误码与用户文案，记 warn 不记堆栈 */
     @ExceptionHandler(BizException.class)

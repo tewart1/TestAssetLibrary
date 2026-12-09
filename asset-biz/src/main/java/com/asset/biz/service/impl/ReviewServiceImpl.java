@@ -6,10 +6,10 @@ import com.asset.biz.bo.ReviewOverviewBO;
 import com.asset.biz.bo.ReviewRecordBO;
 import com.asset.biz.bo.ReviewReportBO;
 import com.asset.biz.bo.TestCaseDraftBO;
+import com.asset.biz.common.BeanUtilX;
 import com.asset.biz.common.BizException;
 import com.asset.biz.common.ErrorCodes;
 import com.asset.biz.common.PageQuery;
-import com.asset.biz.common.StreamX;
 import com.asset.biz.hash.DraftFingerprintCalculator;
 import com.asset.biz.param.ReviewSubmitParam;
 import com.asset.biz.service.DocumentService;
@@ -32,9 +32,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -44,7 +44,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 1.4 人工审核实现。审核提交是纯确定性 Workflow：程序门禁 + 记录，无模型参与。
+ * 人工审核服务实现。审核提交是纯确定性 Workflow：程序门禁 + 记录，无模型参与。
  *
  * <p>门禁三条（缺一拒绝提交）：
  * 1. 报告未过期：最新评审报告 SUCCESS 且指纹与当前草稿集一致——防止基于旧报告做发布决定；
@@ -53,11 +53,11 @@ import java.util.stream.Collectors;
  *
  * <p>评审报告的 findings 不作为硬门禁：报告是参考，是否带着问题发布由人决定（PRD：人工确认）。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ReviewServiceImpl implements ReviewService {
 
-    private static final Logger log = LoggerFactory.getLogger(ReviewServiceImpl.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> ACTIONS = Set.of("ACCEPT", "EDITED", "REJECTED");
 
@@ -77,51 +77,50 @@ public class ReviewServiceImpl implements ReviewService {
      * <p>指纹与提交门禁依赖全量草稿，因此查询仍取全量后再内存切页；分页只作用于出参展示。
      *
      * @param versionId 文档版本 id
-     * @param page      分页参数（继承分页基类）
+     * @param page      分页参数
+     * @return 审核页聚合视图
      */
     @Override
     public ReviewOverviewBO getOverview(Long versionId, PageQuery page) {
         // Service 复核分页参数，不完全依赖上层校验
-        page.check();
+        String check = page.check();
+        if (StringUtils.hasText(check)) {
+            throw new BizException(ErrorCodes.PARAM_INVALID, check);
+        }
+
         DocumentVersionEntity version = validateVersion(versionId);
-        List<TestCaseDraftBO> drafts = StreamX.of(draftMapper.selectByVersionId(versionId))
-                .map(this::draftToBO)
-                .toList();
+        List<TestCaseDraftBO> drafts = BeanUtilX.mapList(draftMapper.selectByVersionId(versionId),
+                TestCaseDraftBO::new, this::fillDraftBO);
         if (drafts.isEmpty()) {
             log.info("查询审核视图：草稿为空 versionId={}（尚未生成测试用例）pageNum={} pageSize={}",
                     versionId, page.getPageNum(), page.getPageSize());
         }
         String fingerprint = DraftFingerprintCalculator.fingerprintOf(drafts);
         TestCaseReviewRecordEntity record = recordMapper.selectLatestByVersionId(versionId);
+
         // 报告只查一次：getLatestReport 返回的 BO 自带 status / 指纹，过期判定与展示复用同一份
         ReviewReportBO report = reviewReportService.getLatestReport(versionId);
         boolean upToDate = report != null
                 && TestCaseReviewReportEntity.STATUS_SUCCESS.equals(report.getStatus())
                 && fingerprint.equals(report.getDraftFingerprint());
-        return ReviewOverviewBO.builder()
-                .versionId(versionId)
-                .draftFingerprint(fingerprint)
-                .drafts(pageOf(drafts, page))
-                .report(report)
-                .reportUpToDate(upToDate)
-                .latestReview(record == null ? null : toRecordBO(record))
-                .build();
+
+        ReviewOverviewBO bo = new ReviewOverviewBO();
+        bo.setVersionId(versionId);
+        bo.setDraftFingerprint(fingerprint);
+        bo.setDrafts(pageOf(drafts, page));
+        bo.setReport(report);
+        bo.setReportUpToDate(upToDate);
+        bo.setLatestReview(record == null ? null : toRecordBO(record));
+        return bo;
     }
 
     /**
-     * 全量草稿内存切页：越界页返回空列表而非异常。
+     * 提交人工审核：门禁校验通过后落审核记录（只增不改）。
+     *
+     * @param versionId 文档版本 id
+     * @param param     提交审核入参
+     * @return 审核记录 BO
      */
-    private PageBO<TestCaseDraftBO> pageOf(List<TestCaseDraftBO> drafts, PageQuery page) {
-        int from = Math.min(page.offset(), drafts.size());
-        int to = Math.min(from + page.getPageSize(), drafts.size());
-        return PageBO.<TestCaseDraftBO>builder()
-                .total((long) drafts.size())
-                .pageNum(page.getPageNum())
-                .pageSize(page.getPageSize())
-                .records(new ArrayList<>(drafts.subList(from, to)))
-                .build();
-    }
-
     @Override
     public ReviewRecordBO submit(Long versionId, ReviewSubmitParam param) {
         validateVersion(versionId);
@@ -132,7 +131,7 @@ public class ReviewServiceImpl implements ReviewService {
             throw new BizException(ErrorCodes.CASE_DRAFT_NOT_GENERATED,
                     "尚未生成测试用例草稿，无可审核内容");
         }
-        List<TestCaseDraftBO> drafts = draftEntities.stream().map(this::draftToBO).toList();
+        List<TestCaseDraftBO> drafts = BeanUtilX.mapList(draftEntities, TestCaseDraftBO::new, this::fillDraftBO);
         String fingerprint = DraftFingerprintCalculator.fingerprintOf(drafts);
 
         // ---- 门禁 1：报告未过期 ----
@@ -171,9 +170,8 @@ public class ReviewServiceImpl implements ReviewService {
             throw new BizException(ErrorCodes.REQUIREMENT_NOT_EXTRACTED,
                     "当前需求提取状态异常，草稿的追溯已失效，请重新提取并生成");
         }
-        List<RequirementBO> requirements = requirementItemMapper.selectByVersionId(versionId).stream()
-                .map(this::requirementToBO)
-                .toList();
+        List<RequirementBO> requirements = BeanUtilX.mapList(requirementItemMapper.selectByVersionId(versionId),
+                RequirementBO::new);
         Set<Integer> requirementSeqs = requirements.stream()
                 .map(RequirementBO::getSeq).collect(Collectors.toSet());
 
@@ -221,10 +219,31 @@ public class ReviewServiceImpl implements ReviewService {
         recordMapper.insert(record);
         log.info("审核记录落库 versionId={} decision={} cases={} fingerprint={}",
                 versionId, record.getDecision(), decisionBySeq.size(), fingerprint);
+
         // 回读而非直接转 BO：create_time 由 DB 默认值生成，insert 后内存实体上为 null
         return toRecordBO(recordMapper.selectLatestByVersionId(versionId));
     }
 
+    /**
+     * 全量草稿内存切页：越界页返回空列表而非异常。
+     *
+     * @param drafts 全量草稿
+     * @param page   分页参数
+     * @return 当前页草稿
+     */
+    private PageBO<TestCaseDraftBO> pageOf(List<TestCaseDraftBO> drafts, PageQuery page) {
+        int from = Math.min(page.offset(), drafts.size());
+        int to = Math.min(from + page.getPageSize(), drafts.size());
+        return new PageBO<>((long) drafts.size(), page.getPageNum(), page.getPageSize(),
+                new ArrayList<>(drafts.subList(from, to)));
+    }
+
+    /**
+     * 前置校验并返回版本实体；与生成 / 评审入口同一套版本门槛。
+     *
+     * @param versionId 文档版本 id
+     * @return 版本实体
+     */
     private DocumentVersionEntity validateVersion(Long versionId) {
         DocumentVersionEntity version = versionMapper.selectById(versionId);
         if (version == null) {
@@ -238,6 +257,11 @@ public class ReviewServiceImpl implements ReviewService {
         return version;
     }
 
+    /**
+     * 提交入参校验：整体决定枚举、整体驳回必填意见。
+     *
+     * @param param 提交审核入参
+     */
     private void validateParam(ReviewSubmitParam param) {
         if (param == null || param.getDecision() == null) {
             throw new BizException(ErrorCodes.PARAM_INVALID, "decision 不能为空");
@@ -253,39 +277,48 @@ public class ReviewServiceImpl implements ReviewService {
         }
     }
 
+    /**
+     * 审核记录 Entity → BO。
+     *
+     * @param record 审核记录实体
+     * @return 审核记录 BO
+     */
     private ReviewRecordBO toRecordBO(TestCaseReviewRecordEntity record) {
-        List<ReviewRecordBO.CaseDecisionBO> decisions = new ArrayList<>();
+        ReviewRecordBO bo = BeanUtilX.map(record, ReviewRecordBO::new, (s, t) -> {
+            t.setVersionId(s.getDocumentVersionId());
+            t.setReviewerId(s.getCreateBy());
+            t.setSubmitTime(s.getCreateTime());
+            t.setCaseDecisions(new ArrayList<>());
+        });
         if (record.getCaseDecisions() != null) {
-            decisions = parseDecisions(record.getCaseDecisions());
+            bo.setCaseDecisions(parseDecisions(record.getCaseDecisions()));
         }
-        return ReviewRecordBO.builder()
-                .id(record.getId())
-                .versionId(record.getDocumentVersionId())
-                .decision(record.getDecision())
-                .comment(record.getComment())
-                .caseDecisions(decisions)
-                .reviewerId(record.getCreateBy())
-                .submitTime(record.getCreateTime())
-                .build();
+        return bo;
     }
 
+    /**
+     * 逐条决定 JSON 反序列化为 BO 列表；坏数据时返回空列表。
+     *
+     * @param json 逐条决定 JSON 字符串
+     * @return 逐条决定 BO 列表
+     */
     private List<ReviewRecordBO.CaseDecisionBO> parseDecisions(String json) {
         try {
             List<ReviewSubmitParam.CaseDecision> decisions =
                     JSON.readValue(json, new TypeReference<List<ReviewSubmitParam.CaseDecision>>() {
                     });
-            return decisions.stream()
-                    .map(d -> ReviewRecordBO.CaseDecisionBO.builder()
-                            .caseSeq(d.getCaseSeq())
-                            .action(d.getAction())
-                            .comment(d.getComment())
-                            .build())
-                    .toList();
+            return BeanUtilX.mapList(decisions, ReviewRecordBO.CaseDecisionBO::new);
         } catch (JsonProcessingException e) {
             return List.of();
         }
     }
 
+    /**
+     * 对象序列化为 JSON 字符串。
+     *
+     * @param value 任意对象
+     * @return JSON 字符串
+     */
     private String writeJson(Object value) {
         try {
             return JSON.writeValueAsString(value);
@@ -294,32 +327,24 @@ public class ReviewServiceImpl implements ReviewService {
         }
     }
 
-    private TestCaseDraftBO draftToBO(TestCaseDraftEntity entity) {
-        return TestCaseDraftBO.builder()
-                .seq(entity.getSeq())
-                .title(entity.getTitle())
-                .preconditions(parseStringList(entity.getPreconditions()))
-                .steps(parseStringList(entity.getSteps()))
-                .expectedResult(entity.getExpectedResult())
-                .priority(entity.getPriority())
-                .caseType(entity.getCaseType())
-                .riskPoints(parseStringList(entity.getRiskPoints()))
-                .requirementSeq(entity.getRequirementSeq())
-                .requirementTitle(entity.getRequirementTitle())
-                .requirementQuote(entity.getRequirementQuote())
-                .requirementBlockId(entity.getRequirementBlockId())
-                .createTime(entity.getCreateTime())
-                .updateTime(entity.getUpdateTime())
-                .build();
+    /**
+     * 草稿 Entity → BO 差异字段补充：反序列化 JSON 列表字段。
+     *
+     * @param entity 草稿实体
+     * @param bo     草稿 BO
+     */
+    private void fillDraftBO(TestCaseDraftEntity entity, TestCaseDraftBO bo) {
+        bo.setPreconditions(parseStringList(entity.getPreconditions()));
+        bo.setSteps(parseStringList(entity.getSteps()));
+        bo.setRiskPoints(parseStringList(entity.getRiskPoints()));
     }
 
-    private RequirementBO requirementToBO(RequirementItemEntity entity) {
-        return RequirementBO.builder()
-                .seq(entity.getSeq())
-                .title(entity.getTitle())
-                .build();
-    }
-
+    /**
+     * JSON 字符串数组反序列化；坏数据时返回空列表。
+     *
+     * @param json JSON 字符串
+     * @return 字符串列表
+     */
     private List<String> parseStringList(String json) {
         try {
             return JSON.readValue(json, new TypeReference<List<String>>() {

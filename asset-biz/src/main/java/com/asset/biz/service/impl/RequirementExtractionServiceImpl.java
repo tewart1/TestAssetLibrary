@@ -14,7 +14,6 @@ import com.asset.biz.common.BeanUtilX;
 import com.asset.biz.common.BizException;
 import com.asset.biz.common.ErrorCodes;
 import com.asset.biz.common.PageQuery;
-import com.asset.biz.common.StreamX;
 import com.asset.biz.parser.DocumentParser;
 import com.asset.biz.service.DocumentService;
 import com.asset.biz.service.RequirementExtractionService;
@@ -31,10 +30,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -47,15 +46,15 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 1.2 编排实现：版本校验 → TOS 取原件解析 → 调 asset-ai → 落库前复核 → 事务替换。
+ * 需求提取服务实现：版本校验 → TOS 取原件解析 → 调 asset-ai → 落库前复核 → 事务替换。
  * 事务用 TransactionTemplate 而非 @Transactional：extract 内部调用替换逻辑，
  * 注解式事务在自调用下不生效，程序式边界更诚实。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RequirementExtractionServiceImpl implements RequirementExtractionService {
 
-    private static final Logger log = LoggerFactory.getLogger(RequirementExtractionServiceImpl.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> UNCERTAINTY_TYPES = Set.of("MISSING", "AMBIGUOUS", "CONFLICT");
 
@@ -83,6 +82,12 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
     private final CurrentUserProvider currentUser;
     private final TransactionTemplate transactionTemplate;
 
+    /**
+     * 同步提取：版本校验 → 取原文 → 调 asset-ai → 落库前复核 → 事务内整版本替换。
+     *
+     * @param versionId 文档版本 id
+     * @return 提取结果（执行摘要 + 全量需求条目）
+     */
     @Override
     public ExtractionResultBO extract(Long versionId) {
         // 计时起点：durationMs 覆盖整个编排（含 TOS 下载与 LLM 调用），落入执行记录供观测
@@ -162,8 +167,9 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
             });
             log.info("提取成功 versionId={} blocks={} requirements={} durationMs={}",
                     versionId, record.getBlockCount(), record.getRequirementCount(), record.getDurationMs());
+
             // Entity → BO：JSON 列反序列化回列表字段，供 web 层转 VO 展示
-            return toBO(versionId, record, items.stream().map(this::entityToBO).toList());
+            return toBO(versionId, record, BeanUtilX.mapList(items, RequirementBO::new, this::fillRequirementBO));
         } catch (RuntimeException e) {
             // ---- 失败收口 ----
             // 上面任何一步失败（TOS 读取 / AI 调用 / 复核 / 写库）都走到这里：
@@ -176,22 +182,39 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
         }
     }
 
+    /**
+     * 查询当前生效全量需求条目 + 最近一次执行摘要。
+     *
+     * @param versionId 文档版本 id
+     * @return 提取结果（执行摘要 + 全量需求条目）
+     */
     @Override
     public ExtractionResultBO getRequirements(Long versionId) {
         DocumentVersionEntity version = versionMapper.selectById(versionId);
         if (version == null) {
             throw new BizException(ErrorCodes.VERSION_NOT_FOUND, "文档版本不存在：" + versionId);
         }
-        List<RequirementBO> requirements = StreamX.of(itemMapper.selectByVersionId(versionId))
-                .map(this::entityToBO)
-                .toList();
+
+        List<RequirementBO> requirements = BeanUtilX.mapList(itemMapper.selectByVersionId(versionId),
+                RequirementBO::new, this::fillRequirementBO);
         return toBO(versionId, extractionMapper.selectLatestByVersionId(versionId), requirements);
     }
 
+    /**
+     * 分页查询需求条目 + 最近一次执行摘要。
+     *
+     * @param versionId 文档版本 id
+     * @param page      分页参数
+     * @return 执行摘要 + 当前页需求条目
+     */
     @Override
     public RequirementPageBO pageRequirements(Long versionId, PageQuery page) {
         // Service 复核分页参数，不完全依赖上层校验
-        page.check();
+        String check = page.check();
+        if (StringUtils.hasText(check)) {
+            throw new BizException(ErrorCodes.PARAM_INVALID, check);
+        }
+
         DocumentVersionEntity version = versionMapper.selectById(versionId);
         if (version == null) {
             log.info("分页查询需求条目：版本不存在 versionId={} pageNum={} pageSize={}",
@@ -208,16 +231,10 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
         if (total == 0) {
             log.info("分页查询需求条目：无数据 versionId={}（尚未提取或提取结果为空）", versionId);
         }
-        List<RequirementBO> records = StreamX.of(itemMapper.selectPageByVersionId(param))
-                .map(this::entityToBO)
-                .toList();
+        List<RequirementBO> records = BeanUtilX.mapList(itemMapper.selectPageByVersionId(param),
+                RequirementBO::new, this::fillRequirementBO);
 
-        PageBO<RequirementBO> pageBO = PageBO.<RequirementBO>builder()
-                .total(total)
-                .pageNum(page.getPageNum())
-                .pageSize(page.getPageSize())
-                .records(records)
-                .build();
+        PageBO<RequirementBO> pageBO = new PageBO<>(total, page.getPageNum(), page.getPageSize(), records);
         return toPageBO(versionId, extractionMapper.selectLatestByVersionId(versionId), pageBO);
     }
 
@@ -225,6 +242,9 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
      * 落库前复核（防跨进程契约漂移与幻觉）：
      * 块文本按行号逐字回放一致；需求引文 / 不确定性引文是块内容子串；
      * 需求定位与来源块一致；seq 非空且唯一。
+     *
+     * @param result AI 提取结果
+     * @param text   送提取的纯文本
      */
     private void verify(AiExtractionResult result, String text) {
         if (result.getBlocks() == null || result.getRequirements() == null) {
@@ -277,11 +297,23 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
         }
     }
 
+    /**
+     * 构造提取结果复核失败异常。
+     *
+     * @param reason 失败原因
+     * @return 业务异常
+     */
     private BizException invalid(String reason) {
         return new BizException(ErrorCodes.EXTRACTION_RESULT_INVALID, "提取结果复核失败：" + reason);
     }
 
-    /** 引文复核三级匹配：严格子串 → 转义等价 → 块侧去格式等价。剥除仅作用块侧，引文侧永不削减 */
+    /**
+     * 引文复核三级匹配：严格子串 → 转义等价 → 块侧去格式等价。剥除仅作用块侧，引文侧永不削减。
+     *
+     * @param quote      引文
+     * @param blockText  块文本
+     * @return 引文是否被块文本支持
+     */
     private static boolean quoteSupported(String quote, String blockText) {
         if (blockText.contains(quote)) {
             return true;
@@ -292,7 +324,12 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
                 || stripInlineFormatting(unescapedBlock).contains(unescapedQuote);
     }
 
-    /** 列表/标题符先行，再剥成对加粗、斜体、行内代码；与 Python 侧 _strip_inline_formatting 逐条对应 */
+    /**
+     * 列表/标题符先行，再剥成对加粗、斜体、行内代码；与 Python 侧 _strip_inline_formatting 逐条对应。
+     *
+     * @param s 块文本
+     * @return 去格式后的块文本
+     */
     private static String stripInlineFormatting(String s) {
         String r = LIST_OR_HEADING.matcher(s).replaceAll("");
         r = BOLD.matcher(r).replaceAll("$1");
@@ -301,6 +338,13 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
         return r;
     }
 
+    /**
+     * AI 需求 → 落库 Entity；JSON 列在此序列化为字符串。
+     *
+     * @param result    AI 提取结果
+     * @param versionId 文档版本 id
+     * @return 待落库需求条目实体列表
+     */
     private List<RequirementItemEntity> toEntities(AiExtractionResult result, Long versionId) {
         List<RequirementItemEntity> items = new ArrayList<>();
         for (AiRequirement req : result.getRequirements()) {
@@ -321,47 +365,68 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
         return items;
     }
 
-    private RequirementBO entityToBO(RequirementItemEntity entity) {
-        return RequirementBO.builder()
-                .seq(entity.getSeq())
-                .title(entity.getTitle())
-                .blockId(entity.getBlockId())
-                .headingPath(readJson(entity.getHeadingPath(), new TypeReference<List<String>>() {}))
-                .lineStart(entity.getLineStart())
-                .lineEnd(entity.getLineEnd())
-                .sourceQuote(entity.getSourceQuote())
-                .businessRules(readJson(entity.getBusinessRules(), new TypeReference<List<String>>() {}))
-                .uncertainties(readJson(entity.getUncertainties(), new TypeReference<List<UncertaintyBO>>() {}))
-                .build();
+    /**
+     * 需求条目 BO 差异字段补充：JSON 列反序列化回列表字段，供 web 层转 VO 展示。
+     *
+     * @param entity 需求条目实体
+     * @param bo     需求条目 BO
+     */
+    private void fillRequirementBO(RequirementItemEntity entity, RequirementBO bo) {
+        bo.setHeadingPath(readJson(entity.getHeadingPath(), new TypeReference<List<String>>() {
+        }));
+        bo.setBusinessRules(readJson(entity.getBusinessRules(), new TypeReference<List<String>>() {
+        }));
+        bo.setUncertainties(readJson(entity.getUncertainties(), new TypeReference<List<UncertaintyBO>>() {
+        }));
     }
 
-    /** Entity → BO：JSON 列反序列化回列表字段，供 web 层转 VO 展示 */
-    private ExtractionResultBO toBO(Long versionId, RequirementExtractionEntity record, List<RequirementBO> requirements) {
-        ExtractionResultBO bo = BeanUtilX.map(record, ExtractionResultBO.class);
+    /**
+     * 执行记录 + 需求列表组装为全量查询 / 生成返回对象。
+     *
+     * @param versionId    文档版本 id
+     * @param record       最近一次执行记录（可能为 null）
+     * @param requirements 需求条目列表
+     * @return 提取结果 BO
+     */
+    private ExtractionResultBO toBO(Long versionId, RequirementExtractionEntity record,
+                                   List<RequirementBO> requirements) {
+        ExtractionResultBO bo = BeanUtilX.map(record, ExtractionResultBO::new,
+                (s, t) -> t.setExtractionTime(s.getCreateTime()));
         if (bo == null) {
             bo = new ExtractionResultBO();
         }
         bo.setVersionId(versionId);
         bo.setRequirements(requirements);
-        // 同名拷贝覆盖不到的字段：create_time → extractionTime
-        bo.setExtractionTime(record == null ? null : record.getCreateTime());
         return bo;
     }
 
-    /** 分页版 Entity → BO：执行记录摘要同名拷贝 + 差异字段手动补 */
-    private RequirementPageBO toPageBO(Long versionId, RequirementExtractionEntity record, PageBO<RequirementBO> page) {
-        RequirementPageBO bo = BeanUtilX.map(record, RequirementPageBO.class);
+    /**
+     * 分页版执行记录 → BO：执行记录摘要同名拷贝 + 差异字段手动补。
+     *
+     * @param versionId 文档版本 id
+     * @param record    最近一次执行记录（可能为 null）
+     * @param page     当前页需求条目
+     * @return 分页结果 BO
+     */
+    private RequirementPageBO toPageBO(Long versionId, RequirementExtractionEntity record,
+                                       PageBO<RequirementBO> page) {
+        RequirementPageBO bo = BeanUtilX.map(record, RequirementPageBO::new,
+                (s, t) -> t.setExtractionTime(s.getCreateTime()));
         if (bo == null) {
             bo = new RequirementPageBO();
         }
         bo.setVersionId(versionId);
         bo.setPage(page);
-        // 同名拷贝覆盖不到的字段：create_time → extractionTime
-        bo.setExtractionTime(record == null ? null : record.getCreateTime());
         return bo;
     }
 
-    /** 失败记录落库自身失败时只记日志，不掩盖原始异常 */
+    /**
+     * 落失败执行记录；失败记录落库自身失败时只记日志，不掩盖原始异常。
+     *
+     * @param versionId  文档版本 id
+     * @param message    失败原因
+     * @param durationMs 耗时毫秒
+     */
     private void recordFailure(Long versionId, String message, long durationMs) {
         try {
             RequirementExtractionEntity record = new RequirementExtractionEntity();
@@ -377,6 +442,12 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
         }
     }
 
+    /**
+     * 对象序列化为 JSON 字符串。
+     *
+     * @param value 任意对象
+     * @return JSON 字符串
+     */
     private String writeJson(Object value) {
         try {
             return JSON.writeValueAsString(value);
@@ -385,6 +456,13 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
         }
     }
 
+    /**
+     * JSON 字符串反序列化为指定类型。
+     *
+     * @param json JSON 字符串
+     * @param type 目标类型
+     * @return 目标对象
+     */
     private <T> T readJson(String json, TypeReference<T> type) {
         try {
             return JSON.readValue(json, type);

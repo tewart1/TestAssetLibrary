@@ -35,10 +35,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -49,13 +49,13 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 1.3 编排实现：前置校验 → 读需求和测试规范 → 调 asset-ai 生成 → Java 复核 → 事务替换草稿。
+ * 测试用例草稿服务实现：前置校验 → 读需求和测试规范 → 调 asset-ai 生成 → Java 复核 → 事务替换草稿。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class TestCaseDraftServiceImpl implements TestCaseDraftService {
 
-    private static final Logger log = LoggerFactory.getLogger(TestCaseDraftServiceImpl.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> PRIORITIES = Set.of("P0", "P1", "P2", "P3");
     private static final Set<String> CASE_TYPES = Set.of("正常", "异常", "边界", "回归");
@@ -71,26 +71,33 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
     private final CurrentUserProvider currentUser;
     private final TransactionTemplate transactionTemplate;
 
+    /**
+     * 同步生成测试用例草稿：验证并加载需求与测试规范 → 调 asset-ai 生成 → 复核 → 事务替换草稿。
+     *
+     * @param versionId   文档版本 id
+     * @param testSkillId 测试规范 id
+     * @return 生成结果（执行摘要 + 全量草稿）
+     */
     @Override
     public TestCaseGenerationResultBO generate(Long versionId, Long testSkillId) {
-
         long start = System.currentTimeMillis();
+
         // 验证并加载需求
         List<RequirementBO> requirements = validateAndLoadRequirements(versionId);
-        // 验证并加载测试技能（含已解析的提示词内容；不存在或未启用由 TestSkillService 统一抛错）
+        // 验证并加载测试规范（含已解析的提示词内容；不存在或未启用由 TestSkillService 统一抛错）
         TestSkillBO skill = testSkillService.getActiveByIdOrThrow(testSkillId);
-
         if (skill == null) {
             throw new BizException(ErrorCodes.TEST_SKILL_NOT_FOUND, "测试规范不存在或未启用：" + testSkillId);
         }
+
         try {
-            // 调用ai服务
+            // 调用 AI 服务
             AiTestCaseGenerationResult aiResult = aiGenerateCasesClient.generate(versionId, requirements, skill);
-            //对ai服务返回结果进行校验
+            // 对 AI 服务返回结果进行校验
             verify(aiResult, requirements);
-            //将ai服务返回结果转换为TestCaseDraftEntity
+            // 将 AI 服务返回结果转换为 Entity
             List<TestCaseDraftEntity> drafts = toEntities(aiResult, requirements, versionId);
-            //将草稿保存到数据库
+            // 将草稿保存到数据库
             TestCaseGenerationEntity record = successRecord(versionId, skill, aiResult, drafts.size(), start);
             transactionTemplate.executeWithoutResult(tx -> {
                 draftMapper.deleteByVersionId(versionId);
@@ -99,30 +106,48 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
                 }
                 generationMapper.insert(record);
             });
-            log.info("用例草稿生成成功 versionId={} cases={} durationMs={}",versionId, record.getCaseCount(), record.getDurationMs());
-            return toBO(versionId, record, entityDraftBOs(drafts));
+            log.info("用例草稿生成成功 versionId={} cases={} durationMs={}",
+                    versionId, record.getCaseCount(), record.getDurationMs());
+            return toBO(versionId, record, BeanUtilX.mapList(drafts, TestCaseDraftBO::new, this::fillDraftBO));
         } catch (RuntimeException e) {
             recordFailure(versionId, skill, e.getMessage(), System.currentTimeMillis() - start);
             throw e;
         }
     }
 
+    /**
+     * 查询当前生效草稿 + 最近一次生成执行摘要。
+     *
+     * @param versionId 文档版本 id
+     * @return 生成结果（执行摘要 + 全量草稿）
+     */
     @Override
     public TestCaseGenerationResultBO getDrafts(Long versionId) {
         DocumentVersionEntity version = versionMapper.selectById(versionId);
         if (version == null) {
             throw new BizException(ErrorCodes.VERSION_NOT_FOUND, "文档版本不存在：" + versionId);
         }
-        List<TestCaseDraftBO> drafts = StreamX.of(draftMapper.selectByVersionId(versionId))
-                .map(this::entityToBO)
-                .toList();
+
+        List<TestCaseDraftBO> drafts = BeanUtilX.mapList(draftMapper.selectByVersionId(versionId),
+                TestCaseDraftBO::new, this::fillDraftBO);
         return toBO(versionId, generationMapper.selectLatestByVersionId(versionId), drafts);
     }
 
+    /**
+     * 分页查询当前生效草稿 + 最近一次生成执行摘要。
+     *
+     * @param versionId 文档版本 id
+     * @param page      分页参数
+     * @return 执行摘要 + 当前页草稿
+     */
     @Override
     public TestCaseDraftPageBO pageDrafts(Long versionId, PageQuery page) {
         // Service 复核分页参数，不完全依赖上层校验
-        page.check();
+        String check = page.check();
+        if (StringUtils.hasText(check)) {
+            throw new BizException(ErrorCodes.PARAM_INVALID, check);
+        }
+
         DocumentVersionEntity version = versionMapper.selectById(versionId);
         if (version == null) {
             log.info("分页查询草稿：版本不存在 versionId={} pageNum={} pageSize={}",
@@ -139,19 +164,21 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         if (total == 0) {
             log.info("分页查询草稿：无数据 versionId={}（尚未生成）", versionId);
         }
-        List<TestCaseDraftBO> records = StreamX.of(draftMapper.selectPageByVersionId(param))
-                .map(this::entityToBO)
-                .toList();
+        List<TestCaseDraftBO> records = BeanUtilX.mapList(draftMapper.selectPageByVersionId(param),
+                TestCaseDraftBO::new, this::fillDraftBO);
 
-        PageBO<TestCaseDraftBO> pageBO = PageBO.<TestCaseDraftBO>builder()
-                .total(total)
-                .pageNum(page.getPageNum())
-                .pageSize(page.getPageSize())
-                .records(records)
-                .build();
+        PageBO<TestCaseDraftBO> pageBO = new PageBO<>(total, page.getPageNum(), page.getPageSize(), records);
         return toPageBO(versionId, generationMapper.selectLatestByVersionId(versionId), pageBO);
     }
 
+    /**
+     * 人工审核阶段单条草稿编辑；只更新可编辑字段。
+     *
+     * @param versionId 文档版本 id
+     * @param seq       用例序号
+     * @param param     编辑入参
+     * @return 编辑后的草稿 BO
+     */
     @Override
     public TestCaseDraftBO updateDraft(Long versionId, Integer seq, DraftUpdateParam param) {
         if (seq == null) {
@@ -166,6 +193,7 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
                     "v" + version.getVersionNo() + " 属需求变更维护流程，尚未实现；当前仅支持 v1 编辑草稿");
         }
         documentService.getActiveOrThrow(version.getDocumentId());
+
         TestCaseDraftEntity existing = draftMapper.selectByVersionId(versionId).stream()
                 .filter(d -> seq.equals(d.getSeq()))
                 .findFirst()
@@ -183,13 +211,20 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         existing.setRiskPoints(toJson(param.getRiskPoints()));
         existing.setUpdateBy(currentUser.getUserId());
         draftMapper.updateEditableFields(existing);
-        return entityToBO(draftMapper.selectByVersionId(versionId).stream()
+        log.info("编辑用例草稿成功 versionId={} seq={}", versionId, seq);
+
+        TestCaseDraftEntity updated = draftMapper.selectByVersionId(versionId).stream()
                 .filter(d -> seq.equals(d.getSeq()))
                 .findFirst()
-                .orElse(existing));
+                .orElse(existing);
+        return BeanUtilX.map(updated, TestCaseDraftBO::new, this::fillDraftBO);
     }
 
-    /** 编辑字段校验：与生成复核同一套规则（标题 / 步骤 / 预期结果 / 枚举） */
+    /**
+     * 编辑字段校验：与生成复核同一套规则（标题 / 步骤 / 预期结果 / 枚举）。
+     *
+     * @param param 编辑入参
+     */
     private void validateDraftFields(DraftUpdateParam param) {
         if (param == null || param.getTitle() == null || param.getTitle().isBlank()) {
             throw new BizException(ErrorCodes.DRAFT_FIELD_INVALID, "用例标题不能为空");
@@ -208,7 +243,12 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         }
     }
 
-    /** 前置校验并加载当前版本成功提取的需求条目 */
+    /**
+     * 前置校验并加载当前版本成功提取的需求条目。
+     *
+     * @param versionId 文档版本 id
+     * @return 需求条目列表
+     */
     private List<RequirementBO> validateAndLoadRequirements(Long versionId) {
         DocumentVersionEntity version = versionMapper.selectById(versionId);
         if (version == null) {
@@ -227,27 +267,28 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
             throw new BizException(ErrorCodes.REQUIREMENT_NOT_EXTRACTED,
                     "请先完成需求提取并成功后再生成测试用例");
         }
-        return requirementItemMapper.selectByVersionId(versionId).stream()
-                .map(this::entityToRequirementBO)
-                .toList();
+        return BeanUtilX.mapList(requirementItemMapper.selectByVersionId(versionId), RequirementBO::new,
+                this::fillRequirementBO);
     }
 
-    /** 需求条目 JSON 列反序列化，供生成接口入参与标题追踪 */
-    private RequirementBO entityToRequirementBO(RequirementItemEntity entity) {
-        return RequirementBO.builder()
-                .seq(entity.getSeq())
-                .title(entity.getTitle())
-                .blockId(entity.getBlockId())
-                .headingPath(parseStringList(entity.getHeadingPath()))
-                .lineStart(entity.getLineStart())
-                .lineEnd(entity.getLineEnd())
-                .sourceQuote(entity.getSourceQuote())
-                .businessRules(parseStringList(entity.getBusinessRules()))
-                .uncertainties(parseUncertainties(entity.getUncertainties()))
-                .build();
+    /**
+     * 需求条目 BO 差异字段补充：JSON 列反序列化为列表字段，供生成接口入参与标题追踪。
+     *
+     * @param entity 需求条目实体
+     * @param bo     需求条目 BO
+     */
+    private void fillRequirementBO(RequirementItemEntity entity, RequirementBO bo) {
+        bo.setHeadingPath(parseStringList(entity.getHeadingPath()));
+        bo.setBusinessRules(parseStringList(entity.getBusinessRules()));
+        bo.setUncertainties(parseUncertainties(entity.getUncertainties()));
     }
 
-    /** 不确定性 JSON 反序列化；坏数据时降级为空列表，避免查询接口不可用 */
+    /**
+     * 不确定性 JSON 反序列化；坏数据时降级为空列表，避免查询接口不可用。
+     *
+     * @param json 不确定性 JSON 字符串
+     * @return 不确定性列表
+     */
     private List<UncertaintyBO> parseUncertainties(String json) {
         try {
             return JSON.readValue(json, new TypeReference<List<UncertaintyBO>>() {
@@ -257,7 +298,12 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         }
     }
 
-    /** AI 返回复核：结构、字段范围、需求引用、覆盖完整性 */
+    /**
+     * AI 返回复核：结构、字段范围、需求引用、覆盖完整性。
+     *
+     * @param result       AI 生成结果
+     * @param requirements 当前版本的需求条目
+     */
     private void verify(AiTestCaseGenerationResult result, List<RequirementBO> requirements) {
         if (result.getCases() == null) {
             throw invalid("返回缺少 cases");
@@ -302,12 +348,24 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         }
     }
 
-    /** 构造用例生成结果复核失败异常 */
+    /**
+     * 构造用例生成结果复核失败异常。
+     *
+     * @param reason 失败原因
+     * @return 业务异常
+     */
     private BizException invalid(String reason) {
         return new BizException(ErrorCodes.CASE_GENERATION_RESULT_INVALID, "用例生成结果复核失败：" + reason);
     }
 
-    /** AI Draft → 落库 Entity；需求标题 / 引文 / block_id 由已存需求快照填写 */
+    /**
+     * AI Draft → 落库 Entity；需求标题 / 引文 / block_id 由已存需求快照填写。
+     *
+     * @param result       AI 生成结果
+     * @param requirements 当前版本的需求条目
+     * @param versionId    文档版本 id
+     * @return 待落库草稿实体列表
+     */
     private List<TestCaseDraftEntity> toEntities(AiTestCaseGenerationResult result,
                                                  List<RequirementBO> requirements,
                                                  Long versionId) {
@@ -337,7 +395,16 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         return entities;
     }
 
-    /** 填充成功执行记录，包含测试规范版本、模型和生成用例数 */
+    /**
+     * 填充成功执行记录，包含测试规范版本、模型和生成用例数。
+     *
+     * @param versionId 文档版本 id
+     * @param skill     使用的测试规范
+     * @param result    AI 生成结果
+     * @param caseCount 生成用例数
+     * @param start     计时起点（毫秒）
+     * @return 执行记录实体
+     */
     private TestCaseGenerationEntity successRecord(Long versionId,
                                                    TestSkillBO skill,
                                                    AiTestCaseGenerationResult result,
@@ -356,7 +423,14 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         return record;
     }
 
-    /** 落失败执行记录；不触碰草稿表，保证上一版草稿保留 */
+    /**
+     * 落失败执行记录；不触碰草稿表，保证上一版草稿保留。
+     *
+     * @param versionId  文档版本 id
+     * @param skill      使用的测试规范（前置校验失败时可能为 null）
+     * @param error      失败原因
+     * @param durationMs 耗时毫秒
+     */
     private void recordFailure(Long versionId, TestSkillBO skill, String error, long durationMs) {
         try {
             TestCaseGenerationEntity record = new TestCaseGenerationEntity();
@@ -375,7 +449,13 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         }
     }
 
-    /** 错误信息截断，避免执行记录字段溢出 */
+    /**
+     * 错误信息截断，避免执行记录字段溢出。
+     *
+     * @param value 原始信息
+     * @param max   最大长度
+     * @return 截断后的信息
+     */
     private String truncate(String value, int max) {
         if (value == null) {
             return null;
@@ -383,7 +463,12 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         return value.length() <= max ? value : value.substring(0, max);
     }
 
-    /** List<String> 序列化为 JSON 字符串，空值按空数组处理 */
+    /**
+     * List<String> 序列化为 JSON 字符串，空值按空数组处理。
+     *
+     * @param list 字符串列表
+     * @return JSON 字符串
+     */
     private String toJson(List<String> list) {
         try {
             return JSON.writeValueAsString(list == null ? List.of() : list);
@@ -392,26 +477,35 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         }
     }
 
-    /** 执行记录 + 草稿列表组装为查询 / 生成返回对象 */
+    /**
+     * 执行记录 + 草稿列表组装为查询 / 生成返回对象。
+     *
+     * @param versionId 文档版本 id
+     * @param record    最近一次执行记录（可能为 null）
+     * @param drafts   草稿列表
+     * @return 生成结果 BO
+     */
     private TestCaseGenerationResultBO toBO(Long versionId,
                                             TestCaseGenerationEntity record,
                                             List<TestCaseDraftBO> drafts) {
-        return TestCaseGenerationResultBO.builder()
-                .versionId(versionId)
-                .status(record == null ? null : record.getStatus())
-                .testSkillId(record == null ? null : record.getTestSkillId())
-                .testSkillVersion(record == null ? null : record.getTestSkillVersion())
-                .model(record == null ? null : record.getModel())
-                .promptVersion(record == null ? null : record.getPromptVersion())
-                .caseCount(record == null ? null : record.getCaseCount())
-                .errorMessage(record == null ? null : record.getErrorMessage())
-                .durationMs(record == null ? null : record.getDurationMs())
-                .generationTime(record == null ? null : record.getCreateTime())
-                .drafts(drafts)
-                .build();
+        TestCaseGenerationResultBO bo = BeanUtilX.map(record, TestCaseGenerationResultBO::new,
+                (s, t) -> t.setGenerationTime(s.getCreateTime()));
+        if (bo == null) {
+            bo = new TestCaseGenerationResultBO();
+        }
+        bo.setVersionId(versionId);
+        bo.setDrafts(drafts);
+        return bo;
     }
 
-    /** Entity → BO：执行记录摘要同名拷贝 + 差异字段手动补；分页版 */
+    /**
+     * 分页版 Entity → BO：执行记录摘要同名拷贝 + 差异字段手动补。
+     *
+     * @param versionId 文档版本 id
+     * @param record    最近一次执行记录（可能为 null）
+     * @param page      当前页草稿
+     * @return 分页结果 BO
+     */
     private TestCaseDraftPageBO toPageBO(Long versionId, TestCaseGenerationEntity record, PageBO<TestCaseDraftBO> page) {
         TestCaseDraftPageBO bo = BeanUtilX.map(record, TestCaseDraftPageBO.class);
         if (bo == null) {
@@ -424,32 +518,24 @@ public class TestCaseDraftServiceImpl implements TestCaseDraftService {
         return bo;
     }
 
-    /** 批量 Entity → BO */
-    private List<TestCaseDraftBO> entityDraftBOs(List<TestCaseDraftEntity> drafts) {
-        return drafts.stream().map(this::entityToBO).toList();
+    /**
+     * 草稿 Entity → BO 差异字段补充：反序列化 JSON 列表字段。
+     *
+     * @param entity 草稿实体
+     * @param bo     草稿 BO
+     */
+    private void fillDraftBO(TestCaseDraftEntity entity, TestCaseDraftBO bo) {
+        bo.setPreconditions(parseStringList(entity.getPreconditions()));
+        bo.setSteps(parseStringList(entity.getSteps()));
+        bo.setRiskPoints(parseStringList(entity.getRiskPoints()));
     }
 
-    /** 单条草稿 Entity → BO，并反序列化 JSON 列表字段 */
-    private TestCaseDraftBO entityToBO(TestCaseDraftEntity entity) {
-        return TestCaseDraftBO.builder()
-                .seq(entity.getSeq())
-                .title(entity.getTitle())
-                .preconditions(parseStringList(entity.getPreconditions()))
-                .steps(parseStringList(entity.getSteps()))
-                .expectedResult(entity.getExpectedResult())
-                .priority(entity.getPriority())
-                .caseType(entity.getCaseType())
-                .riskPoints(parseStringList(entity.getRiskPoints()))
-                .requirementSeq(entity.getRequirementSeq())
-                .requirementTitle(entity.getRequirementTitle())
-                .requirementQuote(entity.getRequirementQuote())
-                .requirementBlockId(entity.getRequirementBlockId())
-                .createTime(entity.getCreateTime())
-                .updateTime(entity.getUpdateTime())
-                .build();
-    }
-
-    /** JSON 字符串数组反序列化；坏数据时返回空列表 */
+    /**
+     * JSON 字符串数组反序列化；坏数据时返回空列表。
+     *
+     * @param json JSON 字符串
+     * @return 字符串列表
+     */
     private List<String> parseStringList(String json) {
         try {
             return JSON.readValue(json, new TypeReference<List<String>>() {

@@ -6,7 +6,7 @@ import com.asset.biz.common.PageQuery;
 import com.asset.biz.param.ReviewSubmitParam;
 
 /**
- * 1.4 人工审核：审核页聚合视图与审核提交（程序门禁 + 审核记录）。
+ * 人工审核服务接口：审核页聚合视图与审核提交（程序门禁 + 审核记录）。
  */
 public interface ReviewService {
 
@@ -20,6 +20,12 @@ public interface ReviewService {
      */
     ReviewOverviewBO getOverview(Long versionId, PageQuery page);
 
-    /** 提交审核：门禁校验（报告未过期 / 覆盖完整 / 追溯健全 / 驳回意见齐全）后落审核记录 */
+    /**
+     * 提交审核：门禁校验（报告未过期 / 覆盖完整 / 追溯健全 / 驳回意见齐全）后落审核记录。
+     *
+     * @param versionId 文档版本 id
+     * @param param     提交审核入参
+     * @return 审核记录 BO
+     */
     ReviewRecordBO submit(Long versionId, ReviewSubmitParam param);
 }

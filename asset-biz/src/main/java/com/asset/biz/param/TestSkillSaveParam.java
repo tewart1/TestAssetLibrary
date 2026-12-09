@@ -9,12 +9,18 @@ import lombok.Data;
 @Data
 public class TestSkillSaveParam {
 
-    /** 必填，1-128 字 */
+    /**
+     * 测试规范名称（必填，1-128 字）
+     */
     private String name;
 
-    /** 可选，最长 512 字 */
+    /**
+     * 测试规范说明（可选，最长 512 字）
+     */
     private String description;
 
-    /** 可选，留空使用系统默认提示词 */
+    /**
+     * 自定义提示词（可选，留空使用系统默认提示词）
+     */
     private String prompt;
 }

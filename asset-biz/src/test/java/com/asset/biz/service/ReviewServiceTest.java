@@ -115,20 +115,20 @@ class ReviewServiceTest {
     private String fingerprintOf(List<TestCaseDraftEntity> entities) {
         List<TestCaseDraftBO> bos = new ArrayList<>();
         for (TestCaseDraftEntity entity : entities) {
-            bos.add(TestCaseDraftBO.builder()
-                    .seq(entity.getSeq())
-                    .title(entity.getTitle())
-                    .preconditions(List.of())
-                    .steps(List.of("步骤"))
-                    .expectedResult(entity.getExpectedResult())
-                    .priority(entity.getPriority())
-                    .caseType(entity.getCaseType())
-                    .riskPoints(List.of())
-                    .requirementSeq(entity.getRequirementSeq())
-                    .requirementTitle(entity.getRequirementTitle())
-                    .requirementQuote(entity.getRequirementQuote())
-                    .requirementBlockId(entity.getRequirementBlockId())
-                    .build());
+            TestCaseDraftBO bo = new TestCaseDraftBO();
+            bo.setSeq(entity.getSeq());
+            bo.setTitle(entity.getTitle());
+            bo.setPreconditions(List.of());
+            bo.setSteps(List.of("步骤"));
+            bo.setExpectedResult(entity.getExpectedResult());
+            bo.setPriority(entity.getPriority());
+            bo.setCaseType(entity.getCaseType());
+            bo.setRiskPoints(List.of());
+            bo.setRequirementSeq(entity.getRequirementSeq());
+            bo.setRequirementTitle(entity.getRequirementTitle());
+            bo.setRequirementQuote(entity.getRequirementQuote());
+            bo.setRequirementBlockId(entity.getRequirementBlockId());
+            bos.add(bo);
         }
         return DraftFingerprintCalculator.fingerprintOf(bos);
     }
@@ -164,10 +164,10 @@ class ReviewServiceTest {
 
     /** 聚合视图的报告经 getLatestReport 返回 BO，过期判定直接读 BO 的 status / 指纹 */
     private ReviewReportBO reportBO(String status, String fingerprint) {
-        return ReviewReportBO.builder()
-                .status(status)
-                .draftFingerprint(fingerprint)
-                .build();
+        ReviewReportBO bo = new ReviewReportBO();
+        bo.setStatus(status);
+        bo.setDraftFingerprint(fingerprint);
+        return bo;
     }
 
     private ReviewSubmitParam param(String decision, String comment) {

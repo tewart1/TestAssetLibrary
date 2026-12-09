@@ -62,29 +62,29 @@ class AiGenerateCasesClientTest {
 
     /** createTime 非空：触发旧缺陷（Jackson 无 JSR310 模块序列化 LocalDateTime 必炸）的形态 */
     private TestSkillBO skill() {
-        return TestSkillBO.builder()
-                .id(700L)
-                .name("默认测试规范")
-                .description("功能类规范")
-                .status("ACTIVE")
-                .versionNo(2)
-                .createTime(LocalDateTime.of(2026, 11, 30, 12, 0))
-                .content(TestSkillContent.builder().prompt("自定义提示词").build())
-                .build();
+        TestSkillBO skill = new TestSkillBO();
+        skill.setId(700L);
+        skill.setName("默认测试规范");
+        skill.setDescription("功能类规范");
+        skill.setStatus("ACTIVE");
+        skill.setVersionNo(2);
+        skill.setCreateTime(LocalDateTime.of(2026, 11, 30, 12, 0));
+        skill.setContent(new TestSkillContent("自定义提示词"));
+        return skill;
     }
 
     private RequirementBO requirement() {
-        return RequirementBO.builder()
-                .seq(1)
-                .title("登录失败提示")
-                .blockId("B1")
-                .headingPath(List.of("登录"))
-                .lineStart(1)
-                .lineEnd(3)
-                .sourceQuote("用户名或密码错误时提示「账号或密码错误」。")
-                .businessRules(List.of("用户名或密码错误时提示「账号或密码错误」"))
-                .uncertainties(List.of())
-                .build();
+        RequirementBO requirement = new RequirementBO();
+        requirement.setSeq(1);
+        requirement.setTitle("登录失败提示");
+        requirement.setBlockId("B1");
+        requirement.setHeadingPath(List.of("登录"));
+        requirement.setLineStart(1);
+        requirement.setLineEnd(3);
+        requirement.setSourceQuote("用户名或密码错误时提示「账号或密码错误」。");
+        requirement.setBusinessRules(List.of("用户名或密码错误时提示「账号或密码错误」"));
+        requirement.setUncertainties(List.of());
+        return requirement;
     }
 
     @Test

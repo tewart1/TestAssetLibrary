@@ -115,16 +115,13 @@ class TestCaseDraftServiceTest {
     }
 
     private TestSkillBO skill() {
-        TestSkillContent content = TestSkillContent.builder()
-                .prompt("自定义提示词")
-                .build();
-        return TestSkillBO.builder()
-                .id(TEST_SKILL_ID)
-                .name("默认测试规范")
-                .status("ACTIVE")
-                .versionNo(1)
-                .content(content)
-                .build();
+        TestSkillBO skill = new TestSkillBO();
+        skill.setId(TEST_SKILL_ID);
+        skill.setName("默认测试规范");
+        skill.setStatus("ACTIVE");
+        skill.setVersionNo(1);
+        skill.setContent(new TestSkillContent("自定义提示词"));
+        return skill;
     }
 
     private void stubSkill() {

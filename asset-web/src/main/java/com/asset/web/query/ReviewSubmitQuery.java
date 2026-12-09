@@ -1,7 +1,5 @@
 package com.asset.web.query;
 
-import com.asset.biz.common.BizException;
-import com.asset.biz.common.ErrorCodes;
 import lombok.Data;
 
 import java.util.List;
@@ -12,33 +10,41 @@ import java.util.List;
 @Data
 public class ReviewSubmitQuery {
 
-    /** APPROVED / REJECTED；REJECTED 必填整体意见 */
+    /**
+     * 整体决定：APPROVED / REJECTED；REJECTED 必填整体意见
+     */
     private String decision;
 
-    /** 整体意见（REJECTED 必填） */
+    /**
+     * 整体意见（REJECTED 必填）
+     */
     private String comment;
 
-    /** 逐条决定；未提及的用例默认视为接受 */
+    /**
+     * 逐条决定；未提及的用例默认视为接受
+     */
     private List<CaseDecisionQuery> caseDecisions;
 
     /**
-     * 入参校验：不合法直接抛 PARAM_INVALID，由全局异常收口返回失败信息。
+     * 入参校验（Controller 调用，返回错误信息，null 表示通过）。
+     *
+     * @return 错误信息，null 表示通过
      */
-    public void check() {
+    public String check() {
         if (decision == null || decision.isBlank()) {
-            throw new BizException(ErrorCodes.PARAM_INVALID, "decision 不能为空");
+            return "参数错误，decision 不能为空";
         }
         if (caseDecisions != null) {
             for (CaseDecisionQuery decisionItem : caseDecisions) {
                 if (decisionItem.getCaseSeq() == null) {
-                    throw new BizException(ErrorCodes.PARAM_INVALID, "逐条决定 caseSeq 不能为空");
+                    return "参数错误，逐条决定 caseSeq 不能为空";
                 }
                 if (decisionItem.getAction() == null || decisionItem.getAction().isBlank()) {
-                    throw new BizException(ErrorCodes.PARAM_INVALID,
-                            "用例 C" + decisionItem.getCaseSeq() + " 决定 action 不能为空");
+                    return "参数错误，用例 C" + decisionItem.getCaseSeq() + " 决定 action 不能为空";
                 }
             }
         }
+        return null;
     }
 
     /**
@@ -47,13 +53,19 @@ public class ReviewSubmitQuery {
     @Data
     public static class CaseDecisionQuery {
 
-        /** 用例序号 */
+        /**
+         * 用例序号
+         */
         private Integer caseSeq;
 
-        /** ACCEPT / EDITED / REJECTED；REJECTED 必填意见 */
+        /**
+         * 决定：ACCEPT / EDITED / REJECTED；REJECTED 必填意见
+         */
         private String action;
 
-        /** 逐条意见（REJECTED 必填） */
+        /**
+         * 逐条意见（REJECTED 必填）
+         */
         private String comment;
     }
 }

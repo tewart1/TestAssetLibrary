@@ -9,19 +9,38 @@ import lombok.Data;
 @Data
 public class DocumentUploadParam {
 
+    /**
+     * 所属项目 id
+     */
     private Long projectId;
 
+    /**
+     * 上传意图：NEW_DOCUMENT / NEW_VERSION
+     */
     private UploadIntent intent;
 
-    /** NEW_VERSION 必填 */
+    /**
+     * 逻辑文档 id（NEW_VERSION 必填）
+     */
     private Long documentId;
 
-    /** NEW_DOCUMENT 必填 */
+    /**
+     * 逻辑文档名（NEW_DOCUMENT 必填）
+     */
     private String documentName;
 
+    /**
+     * 文档来源说明
+     */
     private String source;
 
+    /**
+     * 原始文件名
+     */
     private String originalFilename;
 
+    /**
+     * 文件原始字节
+     */
     private byte[] content;
 }

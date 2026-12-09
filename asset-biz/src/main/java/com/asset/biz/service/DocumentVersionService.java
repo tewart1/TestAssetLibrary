@@ -7,7 +7,7 @@ import com.asset.biz.param.DocumentUploadParam;
 import java.util.List;
 
 /**
- * PRD 1.1.1 十步主流程编排契约。
+ * 文档版本服务接口：PRD 1.1.1 十步主流程编排契约。
  *
  * <p>关键约定：
  * <ul>
@@ -27,9 +27,17 @@ public interface DocumentVersionService {
      * <li>创建新版本：返回新 version_id，versionNo 供第 10 步分流（v1 / v≥2）</li>
      * <li>任一校验 / 处理失败：抛 BizException；新建文档场景触发空文档补偿删除</li>
      * </ul>
+     *
+     * @param param 上传入参（含文件字节与上传意图）
+     * @return 上传结果（新建版本或判重命中）
      */
     UploadResultBO upload(DocumentUploadParam param);
 
-    /** 文档版本列表（version_no 倒序，最新在前）；文档不存在或已删除即拒绝 */
+    /**
+     * 查询文档版本列表（version_no 倒序，最新在前）；文档不存在或已删除即拒绝。
+     *
+     * @param documentId 逻辑文档 id
+     * @return 版本列表
+     */
     List<DocumentVersionBO> listVersions(Long documentId);
 }

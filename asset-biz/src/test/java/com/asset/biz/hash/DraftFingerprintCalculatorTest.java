@@ -16,20 +16,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DraftFingerprintCalculatorTest {
 
     private TestCaseDraftBO draft(int seq, String title) {
-        return TestCaseDraftBO.builder()
-                .seq(seq)
-                .title(title)
-                .preconditions(List.of("已打开登录页"))
-                .steps(List.of("输入错误密码", "点击登录"))
-                .expectedResult("提示账号或密码错误")
-                .priority("P1")
-                .caseType("异常")
-                .riskPoints(List.of())
-                .requirementSeq(1)
-                .requirementTitle("登录失败提示")
-                .requirementQuote("引文")
-                .requirementBlockId("B1")
-                .build();
+        TestCaseDraftBO draft = new TestCaseDraftBO();
+        draft.setSeq(seq);
+        draft.setTitle(title);
+        draft.setPreconditions(List.of("已打开登录页"));
+        draft.setSteps(List.of("输入错误密码", "点击登录"));
+        draft.setExpectedResult("提示账号或密码错误");
+        draft.setPriority("P1");
+        draft.setCaseType("异常");
+        draft.setRiskPoints(List.of());
+        draft.setRequirementSeq(1);
+        draft.setRequirementTitle("登录失败提示");
+        draft.setRequirementQuote("引文");
+        draft.setRequirementBlockId("B1");
+        return draft;
     }
 
     @Test
