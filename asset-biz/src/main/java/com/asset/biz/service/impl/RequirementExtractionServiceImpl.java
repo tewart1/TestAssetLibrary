@@ -110,21 +110,20 @@ public class RequirementExtractionServiceImpl implements RequirementExtractionSe
 
         try {
             // ---- 第 1 步：取原文 ----
-            // 从 TOS 下载原件字节，复用 1.1 的解析策略得纯文本。
-            // 注意用的是"保留结构的原始解析产物"，不是规范化文本（那只用于哈希，PRD 1.1.2）。
-            // Python 侧不接触 TOS / DB，纯文本由这里传过去，保持其无状态。
+            // 从 TOS 下载原件字节。
+            // 注意用的是"保留结构的原始解析产物"，不是规范化文本。
             byte[] content = tosUtil.getBytes(version.getTosKey());
             DocumentParser parser = parsers.get(version.getFileType());
             if (parser == null) {
                 // 文件类型在 1.1 已过白名单，取不到解析器属装配错误而非用户错误
                 throw new BizException(ErrorCodes.SYSTEM_ERROR, "缺少解析器：" + version.getFileType());
             }
+            // 原始字节（byte[]），不是能直接送进提取流程的文本（String），需要按照编码格式来解码为String
             String text = parser.parse(content);
-            // NBSP（U+00A0）对模型不可见：tokenizer 将其当普通空白，模型输出的引文里必然是
-            // 普通空格，逐字引文校验（Python 闸门 2 + Java 复核）必然失败。钉钉文档导出的
+
+            // NBSP（U+00A0）不间断空格 对模型不可见，模型输出的引文里必然是普通空格，逐字引文校验（Python 闸门 2 + Java 复核）必然失败。钉钉文档导出的
             // Markdown 尤其多发（实测某 PRD 单块含 220 个）。送提取前统一替换为普通空格；
             // 切块 / 引文校验两侧均基于替换后的同一文本，行号回放契约不受影响。
-            // 注意：这里不是 TextNormalizer——那个只用于哈希，且会 NFKC 改变可见字符。
             text = text.replace('\u00A0', ' ');
 
             // ---- 第 2 步：调 asset-ai 提取管道 ----

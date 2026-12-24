@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * 覆盖体积上限、后缀白名单、magic number、编码判定四类失败分支与正常路径。
+ * 覆盖体积上限、后缀白名单、编码判定三类失败分支与正常路径。
  */
 class FileValidatorTest {
 
@@ -36,10 +36,9 @@ class FileValidatorTest {
     }
 
     @Test
-    @DisplayName("正常 md / txt / 大写后缀均通过，返回小写类型")
+    @DisplayName("正常 md / 大写后缀均通过，返回小写类型")
     void shouldAcceptWhitelistedTypes() {
         assertEquals("md", validator.validate("需求.md", utf8("# 标题")));
-        assertEquals("txt", validator.validate("需求.txt", utf8("正文")));
         assertEquals("md", validator.validate("README.MD", utf8("# t")));
     }
 
@@ -47,6 +46,8 @@ class FileValidatorTest {
     @DisplayName("后缀不在白名单 / 无后缀 → FILE_TYPE_UNSUPPORTED")
     void shouldRejectUnsupportedExtension() {
         assertEquals("FILE_TYPE_UNSUPPORTED", codeOf(() -> validator.validate("需求.pdf", utf8("x"))));
+        assertEquals("FILE_TYPE_UNSUPPORTED", codeOf(() -> validator.validate("需求.txt", utf8("x"))));
+        assertEquals("FILE_TYPE_UNSUPPORTED", codeOf(() -> validator.validate("需求.docx", utf8("x"))));
         assertEquals("FILE_TYPE_UNSUPPORTED", codeOf(() -> validator.validate("README", utf8("x"))));
         assertEquals("FILE_TYPE_UNSUPPORTED", codeOf(() -> validator.validate(null, utf8("x"))));
     }
@@ -59,23 +60,11 @@ class FileValidatorTest {
     }
 
     @Test
-    @DisplayName("md/txt 与 docx 上限分开生效")
-    void shouldEnforcePerTypeSizeLimit() {
-        properties.setMaxSizeMdTxt(10);
-        properties.setMaxSizeDocx(20);
+    @DisplayName("超过 md 上限 → FILE_TOO_LARGE")
+    void shouldEnforceSizeLimit() {
+        properties.setMaxSizeMd(10);
         byte[] eleven = "12345678901".getBytes(StandardCharsets.UTF_8);
         assertEquals("FILE_TOO_LARGE", codeOf(() -> validator.validate("a.md", eleven)));
-        // 同样 11 字节，docx 上限 20 且带合法 zip 头 → 通过
-        byte[] docxBytes = new byte[11];
-        System.arraycopy(new byte[]{0x50, 0x4B, 0x03, 0x04}, 0, docxBytes, 0, 4);
-        assertEquals("docx", validator.validate("a.docx", docxBytes));
-    }
-
-    @Test
-    @DisplayName("docx 后缀但非 zip 内容 → FILE_CONTENT_MISMATCH")
-    void shouldRejectFakeDocx() {
-        assertEquals("FILE_CONTENT_MISMATCH",
-                codeOf(() -> validator.validate("伪造.docx", utf8("我只是纯文本"))));
     }
 
     @Test
@@ -88,7 +77,7 @@ class FileValidatorTest {
         System.arraycopy(withBom, 0, bomBytes, 0, withBom.length);
         System.arraycopy(body, 0, bomBytes, withBom.length, body.length);
         assertEquals("md", validator.validate("a.md", bomBytes));
-        assertEquals("txt", validator.validate("a.txt", "需求文档".getBytes(Charset.forName("GB18030"))));
+        assertEquals("md", validator.validate("a.md", "需求文档".getBytes(Charset.forName("GB18030"))));
     }
 
     @Test

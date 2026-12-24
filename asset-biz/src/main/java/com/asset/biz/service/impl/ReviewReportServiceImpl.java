@@ -101,6 +101,7 @@ public class ReviewReportServiceImpl implements ReviewReportService {
             throw new BizException(ErrorCodes.CASE_DRAFT_NOT_GENERATED,
                     "尚未生成测试用例草稿，请先完成 1.3 用例生成再评审");
         }
+        //
         List<TestCaseDraftBO> drafts = BeanUtilX.mapList(draftEntities, TestCaseDraftBO::new, this::fillDraftBO);
         String fingerprint = DraftFingerprintCalculator.fingerprintOf(drafts);
 

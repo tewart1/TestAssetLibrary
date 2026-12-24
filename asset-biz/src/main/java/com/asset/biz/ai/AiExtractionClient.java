@@ -25,22 +25,27 @@ import java.util.Map;
  * 只负责传输与异常转译；结果的业务复核在 RequirementExtractionService。
  */
 @Component
-
+@RequiredArgsConstructor
 public class AiExtractionClient {
 
+    /**
+     * JSON 序列化和反序列化工具
+     *
+     * setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+     * 设置属性命名策略为下划线风格（snake_case）。
+     * 效果：Java 字段 userName 在 JSON 里会变成 user_name，反序列化时 user_name 也能映射回 userName。
+     *
+     * configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+     * 反序列化时遇到 JSON 里多出来的未知字段不报错，直接忽略
+     */
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     private final ExtractionProperties properties;
-    private final HttpClient http;
-
-    public AiExtractionClient(ExtractionProperties properties) {
-        this.properties = properties;
-        this.http = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
-    }
+    private final HttpClient http = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();;
 
     /**
      * 同步调用提取管道。三种失败转译：
@@ -57,7 +62,13 @@ public class AiExtractionClient {
         } catch (JsonProcessingException e) {
             throw new BizException(ErrorCodes.SYSTEM_ERROR, "提取请求序列化失败：" + e.getMessage());
         }
-
+        /**
+         * URI.create(properties.getBaseUrl() + "/extract")
+         * 拼出一个完整的请求 URL，并解析成 java.net.URI 对象，作为 HttpRequest.newBuilder(...) 的参数（即请求的目标地址）。
+         *
+         * HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)
+         * String → UTF-8 字节，作为请求体发送给 AI 服务。
+         */
         HttpRequest request = HttpRequest.newBuilder(URI.create(properties.getBaseUrl() + "/extract"))
                 .timeout(Duration.ofMillis(properties.getTimeoutMs()))
                 .header("Content-Type", "application/json")
@@ -66,11 +77,16 @@ public class AiExtractionClient {
 
         HttpResponse<String> response;
         try {
+            /**
+             * HttpClient.send 是同步阻塞调用：发请求、等响应，直到收到完整响应才返回 HttpResponse
+             * HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8) UTF-8 字节 → String，作为响应体
+             */
             response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new BizException(ErrorCodes.AI_SERVICE_UNAVAILABLE,
                     "AI 提取服务不可用（请确认 asset-ai 已启动）：" + e.getMessage());
         } catch (InterruptedException e) {
+            // 中断信号被捕获后消失，需要重新设置中断状态
             Thread.currentThread().interrupt();
             throw new BizException(ErrorCodes.AI_SERVICE_UNAVAILABLE, "AI 提取调用被中断");
         }
@@ -80,6 +96,7 @@ public class AiExtractionClient {
                     "需求提取失败：" + errorMessageOf(response.body()));
         }
         try {
+            // 把 HTTP 响应体里的 JSON 字符串反序列化成 AiExtractionResult 对象并返回
             return MAPPER.readValue(response.body(), AiExtractionResult.class);
         } catch (JsonProcessingException e) {
             throw new BizException(ErrorCodes.EXTRACTION_RESULT_INVALID,

@@ -18,7 +18,6 @@ public final class ErrorCodes {
     public static final String FILE_EMPTY = "FILE_EMPTY";
     public static final String FILE_TOO_LARGE = "FILE_TOO_LARGE";
     public static final String FILE_TYPE_UNSUPPORTED = "FILE_TYPE_UNSUPPORTED";
-    public static final String FILE_CONTENT_MISMATCH = "FILE_CONTENT_MISMATCH";
     public static final String ENCODING_INVALID = "ENCODING_INVALID";
     public static final String PARSE_FAILED = "PARSE_FAILED";
 

@@ -23,7 +23,7 @@ spring:
 
   servlet:
     multipart:
-      # 入口硬上限，业务层再按格式细分（PRD 1.1.6：md/txt 20MB，docx 10MB）
+      # 入口硬上限，业务层再细分（当前仅支持 md，上限 20MB）
       max-file-size: 20MB
       max-request-size: 25MB
 
@@ -47,9 +47,8 @@ app:
     name: jason
 
   upload:
-    # PRD 1.1.6 阈值
-    max-size-md-txt: 20971520   # 20MB
-    max-size-docx: 10485760     # 10MB
+    # PRD 1.1.6 阈值（当前仅支持 md）
+    max-size-md: 20971520       # 20MB
     parse-timeout-ms: 10000     # 待实测调整，须小于网关超时
 
   extraction:

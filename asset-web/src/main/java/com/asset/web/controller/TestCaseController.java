@@ -53,6 +53,7 @@ public class TestCaseController {
         if (StringUtils.hasText(check)) {
             return ServiceResult.fail(check);
         }
+
         TestCaseGenerationVO vo = BeanUtilX.map(
                 draftService.generate(versionId, query.getTestSkillId()), TestCaseGenerationVO::new,
                 (s, t) -> t.setDrafts(BeanUtilX.mapList(s.getDrafts(), TestCaseDraftVO::new)));

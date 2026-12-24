@@ -72,7 +72,7 @@ class LlmClient:
     def extract_block(self, block: Block, error_feedback: str | None = None) -> str:
         """单块提取，返回原始 JSON 字符串。校验由 pipeline 负责。
 
-        必须流式（stream=True）聚合输出：中转端点非流式路径在生成内容较长
+         必须流式（stream=True）聚合输出：中转端点非流式路径在生成内容较长
         （实测 completion > 约 1500 tokens）时稳定返回 500 Internal Server Error
         （疑似网关整包缓冲超时）；流式下同样的请求正常返回。
         """

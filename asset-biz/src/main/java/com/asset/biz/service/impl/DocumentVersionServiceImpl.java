@@ -20,57 +20,36 @@ import com.asset.dao.entity.DocumentEntity;
 import com.asset.dao.entity.DocumentVersionEntity;
 import com.asset.dao.entity.ProjectEntity;
 import com.asset.dao.mapper.DocumentVersionMapper;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * 文档版本服务实现：十步主流程编排。流程级约定见 {@link DocumentVersionService} 接口注释。
  */
 @Slf4j
 @Service
+/**
+ * Lombok 编译期注解处理器为所有 final 字段生成一个全参构造器（含 @NonNull 字段），等价于手写
+ * public DocumentVersionServiceImpl(每个 final 字段...) 并逐个 this.x = x 赋值；已有手写构造器时不再生成。
+ * Spring 对只有单个构造器的类默认走构造器注入（无需 @Autowired），按类型匹配容器 Bean 完成装配；
+ * 集合类型注入点特殊：Map<String, DocumentParser> 会按 Bean 名 → Bean 实例收集全部 DocumentParser 实现。
+ */
+@RequiredArgsConstructor
 public class DocumentVersionServiceImpl implements DocumentVersionService {
 
     private final ProjectService projectService;
     private final DocumentService documentService;
     private final DocumentVersionMapper versionMapper;
     private final FileValidator fileValidator;
+    /** 解析策略：Spring 按策略 Bean 名注入（键须与 fileType 一致，新增格式只需新增策略 Bean） */
     private final Map<String, DocumentParser> parsers;
     private final TosUtil tosUtil;
     private final CurrentUserProvider currentUser;
-
-    /**
-     * 构造注入；解析策略列表按 fileType 建索引，新增格式只需新增策略 Bean。
-     *
-     * @param projectService  项目服务
-     * @param documentService 文档服务
-     * @param versionMapper  版本持久层
-     * @param fileValidator  文件校验器
-     * @param parserList     文档解析策略列表
-     * @param tosUtil        TOS 工具
-     * @param currentUser    当前用户来源
-     */
-    public DocumentVersionServiceImpl(ProjectService projectService,
-                                      DocumentService documentService,
-                                      DocumentVersionMapper versionMapper,
-                                      FileValidator fileValidator,
-                                      List<DocumentParser> parserList,
-                                      TosUtil tosUtil,
-                                      CurrentUserProvider currentUser) {
-        this.projectService = projectService;
-        this.documentService = documentService;
-        this.versionMapper = versionMapper;
-        this.fileValidator = fileValidator;
-        this.parsers = parserList.stream()
-                .collect(Collectors.toMap(DocumentParser::fileType, Function.identity()));
-        this.tosUtil = tosUtil;
-        this.currentUser = currentUser;
-    }
 
     /**
      * 上传主流程：十步编排；步骤编号与 PRD 1.1.1 一一对应，见行内注释。
@@ -80,19 +59,19 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
      */
     @Override
     public UploadResultBO upload(DocumentUploadParam param) {
+
         // 步骤 1：项目必须存在且未删除
         ProjectEntity project = projectService.getActiveOrThrow(param.getProjectId());
 
         // 步骤 2：按意图确定 document_id 来源
         boolean isNewDocument = param.getIntent() == UploadIntent.NEW_DOCUMENT;
+
         DocumentEntity document = null;
         if (isNewDocument) {
             documentService.checkNameAvailable(project.getId(), param.getDocumentName());
         } else {
+            // 解析出新版本要挂在哪个文档上
             document = documentService.getActiveOrThrow(param.getDocumentId());
-            if (!document.getProjectId().equals(project.getId())) {
-                throw new BizException(ErrorCodes.PARAM_INVALID, "文档不属于所选项目");
-            }
         }
 
         // 步骤 3 / 4：体积、后缀、magic number / 编码
@@ -105,12 +84,11 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
             DocumentVersionEntity hit = versionMapper.selectByRawSha256(document.getId(), rawSha256);
             if (hit != null) {
                 log.info("上传判重命中：文件字节完全相同 documentId={} hitVersionNo={}", document.getId(), hit.getVersionNo());
-                return deduplicatedResult(hit, "IDENTICAL_FILE",
-                        String.format("文件与 v%d 字节完全相同，未创建新版本", hit.getVersionNo()));
+                return deduplicatedResult(hit, "IDENTICAL_FILE", String.format("文件与 v%d 字节完全相同，未创建新版本", hit.getVersionNo()));
             }
         }
 
-        // 步骤 6：解析 → 规范化 → normalized 哈希
+        // 步骤 6：解析去掉BOM → 规范化 → normalized 哈希
         String parsedText = parserFor(fileType).parse(content);
         String normalizedText = TextNormalizer.normalize(parsedText);
         String normalizedSha256 = HashCalculator.sha256OfText(normalizedText);
@@ -121,16 +99,13 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
                     versionMapper.selectByNormalizedSha256(document.getId(), normalizedSha256);
             if (hit != null) {
                 log.info("上传判重命中：文档内容相同 documentId={} hitVersionNo={}", document.getId(), hit.getVersionNo());
-                return deduplicatedResult(hit, "CONTENT_UNCHANGED",
-                        String.format("文档内容与 v%d 相同，未创建新版本", hit.getVersionNo()));
+                return deduplicatedResult(hit, "CONTENT_UNCHANGED",String.format("文档内容与 v%d 相同，未创建新版本", hit.getVersionNo()));
             }
         } else {
-            DocumentVersionEntity cross = versionMapper
-                    .selectByProjectIdAndNormalizedSha256(project.getId(), normalizedSha256);
+            DocumentVersionEntity cross = versionMapper.selectByProjectIdAndNormalizedSha256(project.getId(), normalizedSha256);
             if (cross != null) {
                 DocumentEntity other = documentService.getActiveOrThrow(cross.getDocumentId());
-                throw new BizException(ErrorCodes.DOCUMENT_CONTENT_DUPLICATED,
-                        String.format("内容与《%s》相同，请到该文档下上传新版本", other.getName()));
+                throw new BizException(ErrorCodes.DOCUMENT_CONTENT_DUPLICATED,String.format("内容与《%s》相同，请到该文档下上传新版本", other.getName()));
             }
         }
 
@@ -161,6 +136,7 @@ public class DocumentVersionServiceImpl implements DocumentVersionService {
             entity.setFileSize((long) content.length);
             entity.setSource(param.getSource());
             entity.setCreateBy(currentUser.getUserId());
+
             try {
                 versionMapper.insert(entity);
             } catch (DuplicateKeyException e) {

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.asset.dao.mapper.TestCaseSnapshotMapper">
+
+    <sql id="allColumns">
+        id, release_id, document_version_id, seq, title, preconditions, steps,
+        expected_result, priority, case_type, risk_points,
+        requirement_item_id, requirement_seq, requirement_title,
+        requirement_quote, requirement_block_id, create_time
+    </sql>
+
+    <insert id="insertBatch">
+        INSERT INTO test_case_snapshot (release_id, document_version_id, seq, title,
+                                        preconditions, steps, expected_result,
+                                        priority, case_type, risk_points,
+                                        requirement_item_id, requirement_seq,
+                                        requirement_title, requirement_quote, requirement_block_id)
+        VALUES
+        <foreach collection="items" item="it" separator=",">
+            (#{it.releaseId}, #{it.documentVersionId}, #{it.seq}, #{it.title},
+             #{it.preconditions}, #{it.steps}, #{it.expectedResult},
+             #{it.priority}, #{it.caseType}, #{it.riskPoints},
+             #{it.requirementItemId}, #{it.requirementSeq},
+             #{it.requirementTitle}, #{it.requirementQuote}, #{it.requirementBlockId})
+        </foreach>
+    </insert>
+
+    <select id="selectByReleaseId" resultType="com.asset.dao.entity.TestCaseSnapshotEntity">
+        SELECT <include refid="allColumns"/>
+        FROM test_case_snapshot
+        WHERE release_id = #{releaseId}
+        ORDER BY seq
+    </select>
+</mapper>

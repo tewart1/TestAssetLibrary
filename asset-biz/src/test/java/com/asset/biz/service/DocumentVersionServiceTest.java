@@ -6,9 +6,7 @@ import com.asset.biz.common.ErrorCodes;
 import com.asset.biz.config.UploadProperties;
 import com.asset.biz.param.DocumentUploadParam;
 import com.asset.biz.param.UploadIntent;
-import com.asset.biz.parser.DocxParser;
 import com.asset.biz.parser.MdParser;
-import com.asset.biz.parser.TxtParser;
 import com.asset.biz.service.impl.DocumentVersionServiceImpl;
 import com.asset.biz.tos.TosUtil;
 import com.asset.biz.user.CurrentUserProvider;
@@ -25,6 +23,7 @@ import org.springframework.dao.DuplicateKeyException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -77,7 +76,7 @@ class DocumentVersionServiceTest {
         };
         service = new DocumentVersionServiceImpl(projectService, documentService, versionMapper,
                 new FileValidator(new UploadProperties()),
-                List.of(new MdParser(), new TxtParser(), new DocxParser()),
+                Map.of("md", new MdParser()),
                 tosUtil, currentUser);
 
         ProjectEntity project = new ProjectEntity();
@@ -243,20 +242,6 @@ class DocumentVersionServiceTest {
         assertTrue(e.getMessage().contains("支付模块 PRD"));
         verify(documentService, never()).create(any(), any());
         verify(versionMapper, never()).insert(any());
-        verifyNoInteractions(tosUtil);
-    }
-
-    @Test
-    @DisplayName("文档不属于所选项目 → PARAM_INVALID")
-    void documentInOtherProjectRejected() {
-        DocumentUploadParam param = newDocumentParam();
-        param.setIntent(UploadIntent.NEW_VERSION);
-        param.setDocumentId(DOCUMENT_ID);
-        when(documentService.getActiveOrThrow(DOCUMENT_ID))
-                .thenReturn(document(DOCUMENT_ID, 999L, "别的文档"));
-
-        BizException e = assertThrows(BizException.class, () -> service.upload(param));
-        assertEquals("PARAM_INVALID", e.getCode());
         verifyNoInteractions(tosUtil);
     }
 

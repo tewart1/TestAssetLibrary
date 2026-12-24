@@ -72,6 +72,7 @@ def validate_block_output(raw: str, block: Block) -> BlockExtraction:
         raise ValueError("disposition=requirement 但 requirements 为空")
     if result.disposition == "non_requirement" and result.requirements:
         raise ValueError("disposition=non_requirement 但 requirements 非空")
+
     #模型生成的原文子串校验闸门：先严格逐字，失败再按 Markdown 转义等价宽限
     for i, req in enumerate(result.requirements):
         if not req.quote or not _quote_supported(req.quote, block.text):
@@ -95,6 +96,7 @@ def _quote_supported(quote: str, block_text: str) -> bool:
     unescaped_block = _unescape_markdown(block_text)
     if unescaped_quote in unescaped_block:
         return True
+
     return unescaped_quote in _strip_inline_formatting(unescaped_block)
 
 
@@ -144,6 +146,7 @@ def _extract_with_retry(block: Block, llm: LlmClient) -> BlockExtraction:
     """
     feedback: str | None = None
     last_error = ""
+    # MAX_RETRIES 代表重试次数 +1 才是运行次数
     for attempt in range(MAX_RETRIES + 1):
         try:
             raw = llm.extract_block(block, error_feedback=feedback)

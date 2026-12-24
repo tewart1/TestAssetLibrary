@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.asset.dao.mapper.TestCaseReleaseMapper">
+
+    <sql id="allColumns">
+        id, document_version_id, release_no, review_record_id,
+        draft_fingerprint, case_count, create_by, create_time
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO test_case_release (document_version_id, release_no, review_record_id,
+                                       draft_fingerprint, case_count, create_by)
+        VALUES (#{documentVersionId}, #{releaseNo}, #{reviewRecordId},
+                #{draftFingerprint}, #{caseCount}, #{createBy})
+    </insert>
+
+    <!-- 当前生效批次派生查询：release_no 最大者；uk_release_version_no 保证无并列 -->
+    <select id="selectCurrentByVersionId" resultType="com.asset.dao.entity.TestCaseReleaseEntity">
+        SELECT <include refid="allColumns"/>
+        FROM test_case_release
+        WHERE document_version_id = #{documentVersionId}
+        ORDER BY release_no DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectByReviewRecordId" resultType="com.asset.dao.entity.TestCaseReleaseEntity">
+        SELECT <include refid="allColumns"/>
+        FROM test_case_release
+        WHERE review_record_id = #{reviewRecordId}
+    </select>
+</mapper>

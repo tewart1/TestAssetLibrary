@@ -189,17 +189,21 @@ def run_review_cases(req: ReviewCasesRequest, llm: LlmClient) -> ReviewCasesResp
     ctx = ReviewContext(req, blocks)
 
     # 前置契约校验：需求的 block_id 必须能在切块结果中找到。
-    # 防的是 Java 传入的文本与需求条目不同源（跨进程契约漂移），此时证据闸门必然失真。
+    # 它检查 Java 传来的需求条目所引用的 block_id，是否都能在 Python 用同一份文本重新切块后的结果中找到
     missing_blocks = sorted({r.block_id for r in req.requirements} - set(ctx.blocks))
     if missing_blocks:
         raise ReviewError(f"需求引用的块在文本中不存在：{missing_blocks}（文本与需求可能不同源）")
 
+    # 构建user提示词
     messages: list[dict] = [{"role": "user", "content": build_user_prompt(req)}]
+
     tool_steps = 0
     over_limit = 0  # 步数达上限后仍请求工具的连续次数：劝退失败则升级为最后通牒
+    # 循环调用
     for turn in range(MAX_TURNS):
         raw = _call_llm(llm, messages)
         messages.append({"role": "assistant", "content": raw})
+        # 把 LLM 这一轮输出的原始字符串，解析成结构化的指令字典
         parsed = _parse_output(raw)
         # 诊断日志：逐轮记录模型输出与解析走向，供轮次耗尽等问题排查
         log.info("评审轮次 %d/%d versionId=%s toolSteps=%d 输出预览：%s",
@@ -222,6 +226,7 @@ def run_review_cases(req: ReviewCasesRequest, llm: LlmClient) -> ReviewCasesResp
                 continue
             over_limit = 0
             tool_steps += 1
+            # 选择工具执行
             result = ctx.execute(parsed["tool"], parsed.get("args") or {})
             messages.append({
                 "role": "user",
@@ -284,7 +289,11 @@ def validate_report(data, ctx: ReviewContext) -> ReviewReport:
         raise ValueError("final_report 必须是 JSON 对象")
     report = ReviewReport.model_validate(data)
 
-    # 闸门：覆盖完整性——每个需求恰好一条 coverage，引用的用例必须存在
+    # 闸门：
+    # 校验requirement_seq 必须真实存在于输入需求中（防幻觉需求）；
+    # 同一需求不能出现两条 coverage（防重复计数）；
+    # coverage 里引用的每个用例 seq 必须真实存在
+    # 最后做集合差：输入需求集 - 已覆盖集 非空就失败，即不允许有任何需求没被评审
     covered: set[int] = set()
     for i, c in enumerate(report.coverage):
         if c.requirement_seq not in ctx.requirements:

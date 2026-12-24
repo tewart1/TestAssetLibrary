@@ -58,27 +58,43 @@ def chunk(text: str, file_type: str) -> list[Block]:
 
 
 def _md_sections(lines: list[str]) -> list[tuple[int, int, list[str]]]:
-    """按标题（任意层级）切小节，返回 (start0, end0, heading_path) 列表。
-
-    用 markdown-it 的 token 而非正则：代码围栏里的 "# xxx" 不是标题。
     """
+        按标题（任意层级）切小节，返回 (start0, end0, heading_path) 列表。
+        1、先获取到所有标题的位置和层级。
+        2、按标题层级构建章节范围。
+    """
+    # 把多行文本按 CommonMark 规范解析成 token 列表 。
+    '''
+        举例：# 1.2 结构化需
+        解析结果：
+            tokens[10]  # heading_open  tag="h1"  map=(行号, 结束行)   ← 标题开始
+            tokens[11]  # inline       content="1.2 结构化需求"        ← 标题文字
+            tokens[12]  # heading_close tag="h1"                      ← 标题结
+    '''
     tokens = MarkdownIt("commonmark").parse("\n".join(lines))
 
+    # 一个标题，文档里有几个标题，就有几个元素
     headings: list[tuple[int, int, str]] = []  # (line0, level, title)
-
+    # enumerate 在遍历可迭代对象时同时拿到索引和元素
     for i, tok in enumerate(tokens):
+        # tok.map 是这个标题在原文里的行号范
         if tok.type == "heading_open" and tok.map:
+            # tok.tag 是 "h1"、"h2"、"h3" 这样的标签名。[1:] 去掉开头的 h，剩下 "1"、"2"，再转成整数，就得到标题层级。
             level = int(tok.tag[1:])
             title = tokens[i + 1].content if i + 1 < len(tokens) else ""
             headings.append((tok.map[0], level, title.strip()))
 
-    sections: list[tuple[int, int, list[str]]] = []
+    # 一个章节（一段行范围），章节数，通常比标题数多 0 到 1 个（有导语时多 1 个）
+    sections: list[tuple[int, int, list[str]]] = [] # （起始行 ，结束行 ，标题路径）
+    # 整篇文档没有标题，就没法按标题切分。整篇当成一个小节，标题路径为空。
     if not headings:
         return [(0, len(lines), [])]
+    # 很多文档开头有一段不隶属于任何章节的说明，比如项目名、日期或一段引言。这段内容在第一个标题之前，如果不单独处理就会丢失
+    # 覆盖率校验要求每一行都必须归属某个块，所以把它单独做成一个小节，标题路径为空。
     if headings[0][0] > 0:
         sections.append((0, headings[0][0], []))  # 首个标题前的导语
 
-    stack: list[tuple[int, str]] = []
+    stack: list[tuple[int, str]] = [] # (level, title)
     for idx, (line0, level, title) in enumerate(headings):
         while stack and stack[-1][0] >= level:
             stack.pop()

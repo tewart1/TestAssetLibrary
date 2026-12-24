@@ -6,6 +6,7 @@ import com.asset.biz.config.TosProperties;
 import com.volcengine.tos.TOSV2;
 import com.volcengine.tos.model.object.GetObjectV2Input;
 import com.volcengine.tos.model.object.PutObjectInput;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
@@ -16,16 +17,11 @@ import java.io.IOException;
  * 本类只负责传输与异常转译，不掺业务语义。
  */
 @Component
+@RequiredArgsConstructor
 public class TosUtil {
 
     private final TOSV2 client;
     private final TosProperties properties;
-
-    /** 注入全局单例客户端（线程安全，复用连接池）与 bucket 配置 */
-    public TosUtil(TOSV2 client, TosProperties properties) {
-        this.client = client;
-        this.properties = properties;
-    }
 
     /** 上传原始字节到配置 bucket 的指定 key；任何异常转译为 TOS_UPLOAD_FAILED */
     public void putBytes(String key, byte[] bytes) {
